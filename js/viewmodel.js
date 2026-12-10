@@ -88,16 +88,16 @@ const Viewmodel = (() => {
       face(face1, [rimIn[i], rimIn[j], mid[j], mid[i]], col);
       face(face1, [mid[i], mid[j], center], left ? '#b8322c' : '#e6d6a2');
     }
-    parts.push(face1);
+    face1.layer = 0; parts.push(face1);
     // iron rim
     const rim = part([0, 0, 0.02], 'metal');
     for (let i = 0; i < N; i++) { const j = (i + 1) % N; face(rim, [rimOut[i], rimOut[j], rimIn[j], rimIn[i]], '#8c929a'); face(rim, [rimOut[i], rimOut[j], back[j], back[i]], '#5e646c'); }
-    parts.push(rim);
+    rim.layer = 1; parts.push(rim);
     // wooden back, in planks, with two leather arm straps and a hand grip (this side faces the player)
     const bk = part([0, 0, 0], 'wood'), PL = ['#6a4a2c', '#5a3e24', '#74522f', '#62452a', '#6e4c2c'];
     for (let k = 0; k < 5; k++) { const a = -0.27 + k * 0.108, poly = clipX(back, a, a + 0.108); if (poly.length >= 3) face(bk, poly, PL[k]); }
-    parts.push(bk);
-    const strap = (x0, y0, x1, y1, z0, z1, col, top) => { const q = part([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], 'leather'); box(q, x0, y0, z0, x1, y1, z1, col, top); q.bias = 0.01; parts.push(q); };
+    bk.layer = 2; parts.push(bk);
+    const strap = (x0, y0, x1, y1, z0, z1, col, top) => { const q = part([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], 'leather'); box(q, x0, y0, z0, x1, y1, z1, col, top); q.layer = 3; parts.push(q); };
     strap(-0.17, 0.06, 0.17, 0.095, TH, TH + 0.012, '#3e2818', '#5a3a22');
     strap(-0.15, -0.13, 0.15, -0.095, TH, TH + 0.012, '#3e2818', '#5a3a22');
     strap(-0.018, -0.1, 0.018, 0.07, TH + 0.012, TH + 0.04, '#5a3a22', '#7a5434');
@@ -106,8 +106,8 @@ const Viewmodel = (() => {
     const boss = part([0, 0.01, -0.05], 'gold');
     const b0 = ring(0, 0.055, 0.055, 8).map(([x, , z]) => [x, z + 0.01, -0.06]), b1 = ring(0, 0.035, 0.035, 8).map(([x, , z]) => [x, z + 0.01, -0.095]), bt = [0, 0.01, -0.11];
     bridge(boss, b0, b1, '#c49a36'); for (let i = 0; i < 8; i++) face(boss, [b1[i], b1[(i + 1) % 8], bt], '#e6c35c');
-    parts.push(boss);
-    return parts;
+    boss.layer = 0; parts.push(boss);
+    return parts.sort((a, b) => a.layer - b.layer);
   }
 
   const SWORD = buildSword(), SHIELD = buildShield();
@@ -143,27 +143,52 @@ const Viewmodel = (() => {
   const LIGHT = norm([-0.45, 0.75, -0.5]);   // from up-left, slightly behind the player
   const HALF = norm([LIGHT[0], LIGHT[1], LIGHT[2] - 1]);
 
+  function shadeFace(w, col, mat, bias, out) {
+    const n = norm(cross(sub(w[1], w[0]), sub(w[2], w[0])));
+    const c = w.reduce((s, v) => [s[0] + v[0], s[1] + v[1], s[2] + v[2]], [0, 0, 0]).map(k => k / w.length);
+    if (dot(n, c) >= 0) return;                         // facing away
+    const poly = clipNear(w); if (poly.length < 3) return;
+    const m = MAT[mat];
+    const l = m.amb + m.dif * Math.max(0, dot(n, LIGHT));
+    const sp = m.spec * Math.pow(Math.max(0, dot(n, HALF)), m.pow) * 255;
+    out.push({ poly, depth: Math.max(...w.map(v => v[2])) - bias + c[2] * 0.001, col, l, sp });
+  }
   function collect(model, T, out) {
-    for (const p of model) for (const f of p.faces) {
-      const w = f.v.map(v => xform(v, T));
-      const n = norm(cross(sub(w[1], w[0]), sub(w[2], w[0])));
-      const c = w.reduce((s, v) => [s[0] + v[0], s[1] + v[1], s[2] + v[2]], [0, 0, 0]).map(k => k / w.length);
-      if (dot(n, c) >= 0) continue;                       // facing away
-      const poly = clipNear(w); if (poly.length < 3) continue;
-      const m = MAT[f.mat];
-      let l = m.amb + m.dif * Math.max(0, dot(n, LIGHT));
-      const sp = m.spec * Math.pow(Math.max(0, dot(n, HALF)), m.pow) * 255;
-      out.push({ poly, depth: Math.max(...w.map(v => v[2])) + -(p.bias || 0) + c[2] * 0.001, col: f.col, l, sp });
-    }
+    for (const p of model) for (const f of p.faces) shadeFace(f.v.map(v => xform(v, T)), f.col, f.mat, p.bias || 0, out);
+  }
+  // a square-section limb from a to b (camera space), widths wa / wb, wound outward
+  function limb(a, b, wa, wb, col, mat, out) {
+    const d = norm(sub(b, a)), up = Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm(cross(d, up)), v = cross(u, d);
+    const sq = (p, w) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [p[0] + (u[0] * i + v[0] * j) * w, p[1] + (u[1] * i + v[1] * j) * w, p[2] + (u[2] * i + v[2] * j) * w]);
+    const A = sq(a, wa), B = sq(b, wb), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    const put = vs => { const n = cross(sub(vs[1], vs[0]), sub(vs[2], vs[0])), c = vs.reduce((s, q) => [s[0] + q[0] / vs.length, s[1] + q[1] / vs.length, s[2] + q[2] / vs.length], [0, 0, 0]); shadeFace(dot(n, sub(c, mid)) < 0 ? vs.slice().reverse() : vs, hex(col), mat, 0, out); };
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; put([A[i], A[j], B[j], B[i]]); }
+    put(A); put(B);
+  }
+  // the sword arm: glove at the grip, steel vambrace, then the tunic sleeve back to an off-screen shoulder
+  function arm(T, out) {
+    const hand = xform([0, -0.075, 0], T), sh = T.shoulder;
+    const along = (k) => [hand[0] + (sh[0] - hand[0]) * k, hand[1] + (sh[1] - hand[1]) * k, hand[2] + (sh[2] - hand[2]) * k];
+    const L = Math.hypot(sh[0] - hand[0], sh[1] - hand[1], sh[2] - hand[2]), k1 = 0.07 / L, k2 = 0.3 / L;
+    limb(along(-0.035 / L), along(k1), 0.027, 0.029, '#5a3e26', 'leather', out);   // glove
+    limb(along(k1), along(k2), 0.029, 0.037, '#9aa2ac', 'metal', out);             // vambrace
+    limb(along(k2), sh, 0.041, 0.054, '#3e66a8', 'paint', out);                     // sleeve
   }
 
+  // poses: [['shield', T], ['sword', T]]; the shield is drawn first in its own back-to-front part order
+  // (it always shows its back), then the sword and arm are depth-sorted together.
   function draw(g, W, H, poses, tint) {
-    const faces = [];
-    for (const [model, T] of poses) collect(model === 'sword' ? SWORD : SHIELD, T, faces);
-    faces.sort((a, b) => b.depth - a.depth);
+    const layers = [];
+    for (const [model, T] of poses) {
+      const faces = [];
+      if (model === 'shield') { collect(SHIELD, T, faces); layers.push(faces); continue; }
+      collect(SWORD, T, faces); if (T.shoulder) arm(T, faces);
+      faces.sort((a, b) => b.depth - a.depth); layers.push(faces);
+    }
     const f = H * 0.95, cx = W / 2, cy = H / 2;
     g.lineJoin = 'round'; g.lineWidth = 0.6;
-    for (const F of faces) {
+    for (const faces of layers) for (const F of faces) {
       const r = Math.min(255, F.col[0] * F.l * tint[0] + F.sp) | 0, gg = Math.min(255, F.col[1] * F.l * tint[1] + F.sp) | 0, b = Math.min(255, F.col[2] * F.l * tint[2] + F.sp) | 0;
       g.fillStyle = g.strokeStyle = `rgb(${r},${gg},${b})`;
       g.beginPath();
