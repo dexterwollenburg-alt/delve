@@ -13,7 +13,6 @@ const Dungeon = (() => {
     for (let x = 0; x < W; x++) angOff[x] = Math.atan((2 * x / W - 1) * FOV);
   }
 
-  const WT = [null, Art.tex.wall, Art.tex.exit, Art.tex.entrance, Art.tex.moss];
   const EXIT = 2, ENTRANCE = 3;
   // Town mode: daylight, two-storey walls (upper + lower texture), townsfolk instead of monsters.
   const TT = Art.town;
@@ -25,7 +24,46 @@ const Dungeon = (() => {
   const DEFS = {
     slug:     { name: 'Mire Slug',    hp: 9,  dmg: [2, 4], speed: 1.15, reach: 0.95, windup: 0.6,  strike: 0.3, recover: 0.55, h: 0.42, stagger: 1.0, gold: [1, 4] },
     skeleton: { name: 'Bone Rattler', hp: 15, dmg: [3, 6], speed: 1.55, reach: 1.05, windup: 0.5,  strike: 0.3, recover: 0.65, h: 0.78, stagger: 0.4, gold: [3, 8] },
+    rat:      { name: 'Gnawer',       hp: 5,  dmg: [1, 3], speed: 2.1,  reach: 0.85, windup: 0.35, strike: 0.25, recover: 0.5, h: 0.5,  stagger: 1.0, gold: [1, 3] },
+    bat:      { name: 'Gloom Bat',    hp: 4,  dmg: [1, 3], speed: 2.4,  reach: 0.9,  windup: 0.3,  strike: 0.25, recover: 0.7, h: 0.45, stagger: 1.0, gold: [1, 3], fly: 0.42 },
+    husk:     { name: 'Drowned Husk', hp: 18, dmg: [4, 7], speed: 0.95, reach: 1.05, windup: 0.85, strike: 0.35, recover: 0.8, h: 0.84, stagger: 0.25, gold: [4, 9] },
+    shambler: { name: 'Spore Shambler', hp: 14, dmg: [3, 6], speed: 1.1, reach: 1.0, windup: 0.7,  strike: 0.35, recover: 0.7, h: 0.8,  stagger: 0.5, gold: [3, 8] },
+    imp:      { name: 'Cinder Imp',   hp: 8,  dmg: [2, 4], speed: 1.8,  reach: 0.9,  windup: 0.45, strike: 0.3,  recover: 0.6, h: 0.6,  stagger: 0.8, gold: [3, 7], ranged: { min: 2.2, max: 7, cool: 2.8, n: 1, dmg: [2, 4], kind: 'fire' } },
+    wraith:   { name: 'Frost Wraith', hp: 13, dmg: [4, 7], speed: 1.6,  reach: 1.05, windup: 0.5,  strike: 0.3,  recover: 0.6, h: 0.88, stagger: 0.5, gold: [4, 9], fly: 0.12 },
   };
+  // Every 5 levels the dungeon changes biome (and loops round after 25, tougher each time).
+  // Level 5, 15, 25... has a mini boss guarding the stairs; level 10, 20, 30... is a boss arena.
+  const BIOMES = [
+    { key: 'crypt', name: 'Mossgate Crypt', tint: [1, 0.92, 0.8], roster: { slug: 3, skeleton: 3, rat: 2 },
+      mini: { base: 'slug', name: 'The Grubmother', art: 'slug_m', scale: 1.8, hp: 6 },
+      boss: { base: 'skeleton', name: 'The Bone King', art: 'skeleton_b', scale: 1.7, hp: 9, summon: { type: 'skeleton', n: 2 } } },
+    { key: 'cistern', name: 'Drowned Cistern', tint: [0.8, 0.92, 1], roster: { rat: 3, husk: 2, bat: 2, slug: 1 },
+      mini: { base: 'rat', name: 'The Rat Mother', art: 'rat_m', scale: 2.2, hp: 9, summon: { type: 'rat', n: 3 } },
+      boss: { base: 'husk', name: 'The Drowned King', art: 'husk_b', scale: 1.7, hp: 8, summon: { type: 'husk', n: 2 } } },
+    { key: 'fungal', name: 'Fungal Hollows', tint: [0.86, 0.84, 1], roster: { shambler: 3, bat: 2, slug: 2, rat: 1 },
+      mini: { base: 'shambler', name: 'The Rotcap', art: 'shambler_m', scale: 1.7, hp: 6 },
+      boss: { base: 'shambler', name: 'The Mycelord', art: 'shambler_b', scale: 2, hp: 9, summon: { type: 'shambler', n: 2 } } },
+    { key: 'cinder', name: 'Cinder Deeps', tint: [1, 0.76, 0.6], roster: { imp: 3, skeleton: 2, husk: 1, bat: 1 },
+      mini: { base: 'skeleton', name: 'Ashbone Champion', art: 'skeleton_m', scale: 1.6, hp: 6 },
+      boss: { base: 'imp', name: 'The Cinder Tyrant', art: 'imp_b', scale: 2.2, hp: 12, ranged: { min: 1.8, max: 9, cool: 2.2, n: 3, dmg: [3, 5], kind: 'fire' } } },
+    { key: 'frost', name: 'Frost Vaults', tint: [0.8, 0.9, 1], roster: { wraith: 3, skeleton: 2, bat: 2 },
+      mini: { base: 'wraith', name: 'The Pale Widow', art: 'wraith_m', scale: 1.6, hp: 6 },
+      boss: { base: 'wraith', name: 'The Frost Queen', art: 'wraith_b', scale: 1.9, hp: 10, summon: { type: 'wraith', n: 2 }, ranged: { min: 1.8, max: 9, cool: 2.6, n: 3, dmg: [3, 5], kind: 'ice' } } },
+  ];
+  const biomeOf = n => BIOMES[((n - 1) / 5 | 0) % BIOMES.length];
+  const isBossLevel = n => n % 10 === 0, isMiniLevel = n => n % 10 === 5;
+  let biome = BIOMES[0], WT = [null], TINT = BIOMES[0].tint, bossRef = null, bolts = [];
+  function setBiome(n) {
+    biome = biomeOf(n); TINT = biome.tint; FOGK = isBossLevel(n) ? 0.085 : 0.125;
+    const t = Art.biomes[biome.key];
+    WT = [null, t.wall, t.exit, t.entrance, t.accent]; WT.floor = t.floor; WT.ceil = t.ceil;
+  }
+  function cardFor(n) {
+    const b = biomeOf(n);
+    if (isBossLevel(n)) return { title: 'LEVEL ' + n + ' — BOSS', sub: b.boss.name + ' waits in the ' + b.name };
+    if (isMiniLevel(n)) return { title: 'DUNGEON LEVEL ' + n, sub: b.name + ' · something large guards the stairs' };
+    return { title: 'DUNGEON LEVEL ' + n, sub: (n % 5 === 1 && n > 1 ? 'You enter the ' : '') + b.name };
+  }
 
   let map, MW = 0, MH = 0, explored, rooms, level = 1, rng;
   let enemies = [], props = [], pickups = [], floaters = [];
@@ -39,7 +77,7 @@ const Dungeon = (() => {
   // Every tile has a floor plane and a ceiling plane (height at the tile centre + slope in x and y), so the
   // dungeon can have stairs, ramps, sunken pits, raised daises and tall pillared halls - not just flat halls.
   const STEP = 0.25, CLIMB = 0.3, HEAD = 0.8;   // stair rise; tallest step you can climb; headroom needed
-  let FB, FSX, FSY, CB, CSX, CSY, reach, genTries = 0, genWhy = '';
+  let FB, FSX, FSY, CB, CSX, CSY, reach, genTries = 0, genWhy = '', exitR = null;
   function allocHeights(ceil) {
     const n = MW * MH;
     FB = new Float32Array(n); FSX = new Float32Array(n); FSY = new Float32Array(n);
@@ -62,34 +100,48 @@ const Dungeon = (() => {
   function generate(lvl) {
     level = lvl;
     rng = mulberry32((Math.random() * 1e9) | 0);
+    setBiome(lvl);
     let ok = false;
     for (let k = 0; k < 60 && !ok; k++) { ok = build(lvl); genTries = k + 1; }
 
-    enemies = []; props = []; pickups = []; floaters = [];
+    enemies = []; props = []; pickups = []; floaters = []; bolts = []; bossRef = null;
     const others = rooms.slice(1);
-    const count = 4 + lvl * 2;
+    const count = isBossLevel(lvl) ? 0 : 4 + Math.min(lvl, 12) * 2;
+    const roster = Object.entries(biome.roster), wsum = roster.reduce((a, r) => a + r[1], 0);
+    const pick = () => { let k = rng() * wsum; for (const [t, w] of roster) if ((k -= w) < 0) return t; return roster[0][0]; };
     for (let i = 0, tries = 0; i < count && tries < 400; tries++) {
       const r = others[randInt(rng, 0, others.length - 1)];
       const x = r.x + 0.5 + rng() * (r.w - 1), y = r.y + 0.5 + rng() * (r.h - 1), ti = tileOf(x, y);
       if (map[ti] !== 0 || !reach[ti] || solidAt(x, y, 0.26)) continue;
       if (Math.hypot(x - P.x, y - P.y) < 7) continue;
       if (enemies.some(e => Math.hypot(e.x - x, e.y - y) < 1)) continue;
-      const type = rng() < Math.max(0.2, 0.6 - lvl * 0.1) ? 'slug' : 'skeleton';
-      enemies.push(makeEnemy(type, x, y));
+      enemies.push(makeEnemy(pick(), x, y));
       i++;
     }
     for (const r of rooms) {
       if (r.w < 4 || r.h < 4) continue;
+      if (r.kind === 'arena') {
+        for (const [fx, fy] of [[0.6, 0.6], [r.w - 0.6, 0.6], [0.6, r.h - 0.6], [r.w - 0.6, r.h - 0.6], [0.6, r.h / 2], [r.w - 0.6, r.h / 2]]) props.push({ type: 'brazier', x: r.x + fx, y: r.y + fy, ph: rng() * 3 });
+        continue;
+      }
       for (let k = 0; k < (r.kind === 'room' ? 1 : 3); k++) {
         const cx = rng() < 0.5 ? r.x + 0.6 : r.x + r.w - 0.6, cy = rng() < 0.5 ? r.y + 0.6 : r.y + r.h - 0.6;
         if (map[tileOf(cx, cy)] === 0 && !props.some(p => Math.hypot(p.x - cx, p.y - cy) < 1)) props.push({ type: 'brazier', x: cx, y: cy, ph: rng() * 3 });
       }
     }
+    if (isBossLevel(lvl) || isMiniLevel(lvl)) {
+      const spec = isBossLevel(lvl) ? biome.boss : biome.mini, r = exitR;
+      let bx = r.x + r.w / 2, by = r.y + r.h / 2;
+      for (let k = 0; k < 60 && (map[tileOf(bx, by)] !== 0 || solidAt(bx, by, 0.45)); k++) { bx = r.x + 1 + rng() * (r.w - 2); by = r.y + 1 + rng() * (r.h - 2); }
+      bossRef = makeBoss(spec, bx, by, isBossLevel(lvl));
+      enemies.push(bossRef);
+    }
     flowTile = -1;
   }
 
   function build(lvl) {
-    MW = MH = 46 + Math.min(14, lvl * 2);
+    const bossLvl = isBossLevel(lvl);
+    MW = MH = bossLvl ? 42 : 46 + Math.min(14, lvl * 2);
     const n = MW * MH;
     map = new Uint8Array(n).fill(1);
     explored = new Uint8Array(n);
@@ -97,7 +149,13 @@ const Dungeon = (() => {
     const fixed = new Uint8Array(n), style = new Uint8Array(n);
     rooms = [];
     const nHall = 1 + (rng() < 0.5 ? 1 : 0), nPit = rng() < 0.75 ? 1 : 0, want = 8 + Math.min(4, lvl);
-    for (let t = 0; t < 2000 && rooms.length < want; t++) {
+    if (bossLvl) {
+      // a small antechamber, a long stair down, and a great sunken arena ringed with pillars
+      rooms.push({ x: 18, y: 3, w: 6, h: 5, kind: 'room' });
+      rooms.push({ x: 12, y: 18, w: 17, h: 17, kind: 'arena' });
+      for (const r of rooms) { r.cx = r.x + (r.w >> 1); r.cy = r.y + (r.h >> 1); }
+    }
+    for (let t = 0; t < 2000 && !bossLvl && rooms.length < want; t++) {
       const kind = rooms.length < nHall ? 'hall' : rooms.length < nHall + nPit ? 'pit' : 'room';
       let w, h;
       if (kind === 'hall') { w = randInt(rng, 10, 14); h = randInt(rng, 8, 11); if (rng() < 0.5) [w, h] = [h, w]; }
@@ -107,7 +165,7 @@ const Dungeon = (() => {
       if (rooms.some(r => x < r.x + r.w + 3 && x + w + 3 > r.x && y < r.y + r.h + 3 && y + h + 3 > r.y)) continue;
       rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1), kind });
     }
-    if (rooms.length < 5) { genWhy = 'rooms'; return false; }
+    if (rooms.length < (bossLvl ? 2 : 5)) { genWhy = 'rooms'; return false; }
     // link each room to its nearest earlier room (a tree), plus a couple of loops
     const links = [];
     for (let i = 1; i < rooms.length; i++) {
@@ -122,17 +180,24 @@ const Dungeon = (() => {
       const gap = Math.max(0, Math.abs(a.cx - b.cx) - (a.w + b.w) / 2) + Math.max(0, Math.abs(a.cy - b.cy) - (a.h + b.h) / 2);
       const maxD = Math.floor(STEP * Math.max(0, gap - 1) / 0.5) * 0.5;
       const opts = [-1, -0.5, 0, 0.5, 1].filter(d => Math.abs(d) <= maxD);
-      a.z = clamp(b.z + opts[randInt(rng, 0, opts.length - 1)], -2, 2);
+      a.z = a.kind === 'arena' ? b.z - Math.min(1.5, maxD) : clamp(b.z + opts[randInt(rng, 0, opts.length - 1)], -2, 2);
     }
-    for (let k = 0; k < 2; k++) { const i = randInt(rng, 0, rooms.length - 1), j = randInt(rng, 0, rooms.length - 1); if (i !== j) links.push([i, j]); }
+    for (let k = 0; k < (bossLvl ? 0 : 2); k++) { const i = randInt(rng, 0, rooms.length - 1), j = randInt(rng, 0, rooms.length - 1); if (i !== j) links.push([i, j]); }
 
     for (const r of rooms) {
-      const ceil = r.kind === 'hall' ? 3 : r.kind === 'pit' ? 2.6 : 1.6 + ((rng() * 4) | 0) * 0.2;
+      const ceil = r.kind === 'arena' ? 4.2 : r.kind === 'hall' ? 3 : r.kind === 'pit' ? 2.6 : 1.6 + ((rng() * 4) | 0) * 0.2;
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
         const i = y * MW + x; map[i] = 0; fixed[i] = 1; FB[i] = r.z; CB[i] = r.z + ceil;
       }
       const set = (x, y, dh) => { FB[y * MW + x] = r.z + dh; };
-      if (r.kind === 'hall') {
+      if (r.kind === 'arena') {
+        // stepped gallery round the edge, pillars in a ring, open floor in the middle
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          const d = Math.min(x - r.x, r.x + r.w - 1 - x, y - r.y, r.y + r.h - 1 - y);
+          if (d < 3) set(x, y, 0.25 * (3 - d));
+        }
+        for (const [ox, oy] of [[4, 4], [4, 8], [4, 12], [8, 4], [8, 12], [12, 4], [12, 8], [12, 12]]) map[(r.y + oy) * MW + r.x + ox] = 1;
+      } else if (r.kind === 'hall') {
         // raised dais with a step in front at one end, pillars down the length
         const alongX = r.w >= r.h, far = rng() < 0.5;
         for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
@@ -159,7 +224,7 @@ const Dungeon = (() => {
     }
     // corridors: stairs or ramps, sometimes two wide
     for (const [i, j] of links) {
-      const a = rooms[i], b = rooms[j], st = rng() < 0.4 ? 1 : 2, wide = (a.kind !== 'room' || b.kind !== 'room') && rng() < 0.4;
+      const a = rooms[i], b = rooms[j], st = rng() < 0.4 ? 1 : 2, wide = (a.kind !== 'room' || b.kind !== 'room') && (bossLvl || rng() < 0.4);
       let x = a.cx, y = a.cy;
       const carve = () => {
         for (const [ox, oy] of wide ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0]]) {
@@ -201,7 +266,12 @@ const Dungeon = (() => {
     let exitRoom = rooms[1], fd = -1;
     for (const r of rooms) { const d = Math.hypot(r.cx - start.cx, r.cy - start.cy); if (d > fd) { fd = d; exitRoom = r; } }
     const ent = placeDoor(start, ENTRANCE);
-    const ex = placeDoor(exitRoom, EXIT);
+    let ex;
+    if (bossLvl) {   // the way on is in the far wall of the arena
+      const r = rooms[1]; map[(r.y + r.h) * MW + r.cx] = EXIT; ex = { x: r.cx, y: r.y + r.h, ix: r.cx, iy: r.y + r.h - 1 };
+      exitRoom = r;
+    } else ex = placeDoor(exitRoom, EXIT);
+    exitR = exitRoom;
     // everything important must be walkable from the entrance
     reach = new Uint8Array(n);
     const s0 = ent.iy * MW + ent.ix, q = [s0]; reach[s0] = 1;
@@ -227,8 +297,20 @@ const Dungeon = (() => {
     const [x, y, ix, iy] = c[0]; map[y * MW + x] = type; map[iy * MW + ix] = 0; return { x, y, ix, iy };
   }
   function makeEnemy(type, x, y) {
-    const d = DEFS[type], mult = 1 + (level - 1) * 0.25;
-    return { type, d, x, y, z: floorAt(x, y), hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0 };
+    const d = DEFS[type], mult = 1 + (level - 1) * 0.18, dm = 1 + (level - 1) * 0.1;
+    return { type, art: type, d, r: 0.25, x, y, z: floorAt(x, y), hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, dm, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0, cool: 1 + Math.random() * 2 };
+  }
+  // a mini boss or boss: a bigger, tougher version of one of the biome's monsters
+  function makeBoss(spec, x, y, big) {
+    const b = DEFS[spec.base], sc = spec.scale;
+    const d = Object.assign({}, b, {
+      name: spec.name, hp: (big ? 50 : 30) * spec.hp / (big ? 9 : 6), h: b.h * sc * (big ? 38 / 32 : 1), reach: b.reach + (sc - 1) * 0.45, speed: Math.max(1.3, b.speed * 0.9),
+      windup: b.windup * 1.15, stagger: 0, gold: [12 + level * 3, 20 + level * 5], dmg: [Math.round(b.dmg[0] * 1.6), Math.round(b.dmg[1] * 1.6)],
+      ranged: spec.ranged || null, summon: spec.summon || null, fly: b.fly ? b.fly * 0.6 : 0,
+    });
+    const e = makeEnemy(spec.base, x, y);
+    Object.assign(e, { d, art: spec.art, r: big ? 0.42 : 0.36, boss: big ? 'boss' : 'mini', hp: Math.round(d.hp * e.mult), maxHp: Math.round(d.hp * e.mult), sumI: 0, cool: 2 });
+    return e;
   }
 
   // ---------- World queries ----------
@@ -284,13 +366,13 @@ const Dungeon = (() => {
     for (const e of enemies) {
       if (e.state === 'dead') continue;
       const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy);
-      if (d > 1.6 || Math.abs(e.z - P.z) > 0.8) continue;
+      if (d > 1.35 + e.r || Math.abs(e.z - P.z) > 0.8 + (e.boss ? 0.4 : 0)) continue;
       if (d > 0.45 && (dx * dX + dy * dY) / d < 0.7) continue;
       if (!hasLOS(P.x, P.y, e.x, e.y)) continue;
       const dmg = 4 + ((Math.random() * 4) | 0) + Game.weaponBonus();
       e.hp -= dmg; e.hurt = 0.18; e.showHp = 3; any = true;
-      floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9, text: String(dmg), color: '#ffe08a', t: 0 });
-      tryMove(e, e.x + dx / d * 0.35, e.y + dy / d * 0.35, 0.25);
+      floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9 + (e.d.fly || 0), text: String(dmg), color: '#ffe08a', t: 0 });
+      if (!e.boss) tryMove(e, e.x + dx / d * 0.35, e.y + dy / d * 0.35, e.r);
       if (e.state === 'idle') { e.state = 'chase'; e.t = 0; }
       if (e.state === 'windup' && Math.random() < e.d.stagger) { e.state = 'recover'; e.t = 0; }
       if (e.hp <= 0) kill(e);
@@ -302,7 +384,10 @@ const Dungeon = (() => {
     Quests.onKill(e.type);
     const g = randInt(Math.random, e.d.gold[0], e.d.gold[1]) + level - 1;
     pickups.push({ type: 'gold', amount: g, x: e.x + 0.15, y: e.y + 0.1, t: Math.random() * 6 });
-    if (Math.random() < 0.22) pickups.push({ type: 'potion', amount: 10, x: e.x - 0.2, y: e.y - 0.15, t: Math.random() * 6 });
+    if (e.boss) {
+      for (let k = 0; k < (e.boss === 'boss' ? 3 : 1); k++) pickups.push({ type: 'potion', amount: 10, x: e.x - 0.3 + k * 0.3, y: e.y - 0.25, t: Math.random() * 6 });
+      floaters.push({ x: e.x, y: e.y, z: e.d.h, text: e.boss === 'boss' ? 'VICTORY' : 'The way is open', color: '#9cf0a0', t: -0.6 });
+    } else if (Math.random() < 0.22) pickups.push({ type: 'potion', amount: 10, x: e.x - 0.2, y: e.y - 0.15, t: Math.random() * 6 });
   }
   function hurtPlayer(n) {
     const pl = Game.player;
@@ -310,6 +395,38 @@ const Dungeon = (() => {
     pl.hp = Math.max(0, pl.hp - n);
     P.hurt = 0.5; P.shake = 0.3; Sfx.hurt();
     if (pl.hp <= 0) Game.playerDied();
+  }
+
+  function summon(e) {
+    const s = e.d.summon;
+    for (let k = 0, tries = 0; k < s.n && tries < 40; tries++) {
+      const a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 1.5, x = e.x + Math.cos(a) * r, y = e.y + Math.sin(a) * r;
+      if (map[tileOf(x, y)] !== 0 || blockedAt(x, y, 0.25, floorAt(x, y)) || !hasLOS(e.x, e.y, x, y)) continue;
+      const m = makeEnemy(s.type, x, y); m.state = 'chase'; m.hurt = 0.3; enemies.push(m); k++;
+    }
+    floaters.push({ x: e.x, y: e.y, z: e.d.h + 0.2, text: 'Rise!', color: '#ff9a6a', t: 0 });
+  }
+  function shoot(e, rg) {
+    const z = floorAt(e.x, e.y) + (e.d.fly || 0) + e.d.h * 0.6, tz = P.z + 0.45;
+    const base = Math.atan2(P.y - e.y, P.x - e.x), dist = Math.hypot(P.x - e.x, P.y - e.y);
+    for (let k = 0; k < rg.n; k++) {
+      const a = base + (k - (rg.n - 1) / 2) * 0.22, sp = 4.2;
+      bolts.push({ x: e.x + Math.cos(a) * (e.r + 0.1), y: e.y + Math.sin(a) * (e.r + 0.1), z, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: (tz - z) / (dist / sp),
+        dmg: Math.round(randInt(Math.random, rg.dmg[0], rg.dmg[1]) * e.dm), kind: rg.kind, t: 0 });
+    }
+    Sfx.swing();
+  }
+  function updateBolts(dt) {
+    for (const b of bolts) {
+      b.t += dt;
+      for (let k = 0; k < 3; k++) {
+        b.x += b.vx * dt / 3; b.y += b.vy * dt / 3; b.z += b.vz * dt / 3;
+        if (solidTile(b.x, b.y) || floorAt(b.x, b.y) > b.z || ceilAt(b.x, b.y) < b.z) { b.dead = true; break; }
+        if (Math.hypot(b.x - P.x, b.y - P.y) < 0.38 && b.z > P.z - 0.1 && b.z < P.z + 1) { hurtPlayer(b.dmg); b.dead = true; break; }
+      }
+      if (b.t > 4) b.dead = true;
+    }
+    bolts = bolts.filter(b => !b.dead);
   }
 
   function stepToward(e, dt) {
@@ -327,7 +444,7 @@ const Dungeon = (() => {
       const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
     }
     const sp = e.d.speed * dt;
-    tryMove(e, e.x + tx * sp, e.y + ty * sp, 0.25);
+    tryMove(e, e.x + tx * sp, e.y + ty * sp, e.r);
     e.anim += dt * e.d.speed * 2.4;
   }
 
@@ -335,21 +452,25 @@ const Dungeon = (() => {
     for (const e of enemies) {
       if (e.state === 'dead') { e.deadT += dt; e.hurt = Math.max(0, e.hurt - dt); continue; }
       e.hurt = Math.max(0, e.hurt - dt); e.showHp = Math.max(0, e.showHp - dt); e.t += dt;
-      const d = Math.hypot(P.x - e.x, P.y - e.y);
+      const d = Math.hypot(P.x - e.x, P.y - e.y), reachE = e.d.reach + e.r - 0.25, rg = e.d.ranged;
+      e.cool -= dt;
+      if (e.d.summon && e.sumI < 2 && e.hp / e.maxHp < [0.66, 0.33][e.sumI]) { e.sumI++; summon(e); }
       switch (e.state) {
         case 'idle':
           e.anim += dt * 0.6;
-          if (d < 8 && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
+          if (d < (e.boss ? 11 : 8) && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
           break;
         case 'chase':
-          if (d <= e.d.reach) { e.state = 'windup'; e.t = 0; }
-          else if (d > 18) e.state = 'idle';
+          if (d <= reachE) { e.state = 'windup'; e.t = 0; e.shoot = false; }
+          else if (rg && e.cool <= 0 && d >= rg.min && d <= rg.max && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'windup'; e.t = 0; e.shoot = true; }
+          else if (d > 18 && !e.boss) e.state = 'idle';
           else stepToward(e, dt);
           break;
         case 'windup':
           if (e.t >= e.d.windup) {
             e.state = 'strike'; e.t = 0;
-            if (d <= e.d.reach + 0.45 && Math.abs(e.z - P.z) < 0.8 && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.mult));
+            if (e.shoot) { e.cool = rg.cool; shoot(e, rg); }
+            else if (d <= reachE + 0.45 && Math.abs(e.z - P.z) < 0.8 + (e.boss ? 0.4 : 0) && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.dm));
           }
           break;
         case 'strike': if (e.t >= e.d.strike) { e.state = 'recover'; e.t = 0; } break;
@@ -362,10 +483,11 @@ const Dungeon = (() => {
       const a = live[i];
       for (let j = i + 1; j < live.length; j++) {
         const b = live[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-        if (d < 0.55 && d > 0.0001) { const p = (0.55 - d) / 2; tryMove(a, a.x - dx / d * p, a.y - dy / d * p, 0.25); tryMove(b, b.x + dx / d * p, b.y + dy / d * p, 0.25); }
+        const m = a.r + b.r + 0.05;
+        if (d < m && d > 0.0001) { const p = (m - d) / 2; tryMove(a, a.x - dx / d * p, a.y - dy / d * p, a.r); tryMove(b, b.x + dx / d * p, b.y + dy / d * p, b.r); }
       }
-      const dx = a.x - P.x, dy = a.y - P.y, d = Math.hypot(dx, dy);
-      if (d < 0.6 && d > 0.0001) tryMove(a, a.x + dx / d * (0.6 - d), a.y + dy / d * (0.6 - d), 0.25);
+      const dx = a.x - P.x, dy = a.y - P.y, d = Math.hypot(dx, dy), m = a.r + 0.35;
+      if (d < m && d > 0.0001) tryMove(a, a.x + dx / d * (m - d), a.y + dy / d * (m - d), a.r);
     }
   }
 
@@ -449,12 +571,13 @@ const Dungeon = (() => {
     }
     // doors
     if (input.pressed.KeyE && canUse()) {
-      if (lookType === EXIT) { Game.descend(level + 1); return; }
+      if (lookType === EXIT) { if (bossAlive()) { P.shake = 0.15; Sfx.hurt(); } else Game.descend(level + 1); return; }
       if (lookType === ENTRANCE) { Game.surface(); return; }
     }
     const pt = (P.y | 0) * MW + (P.x | 0);
     if (pt !== flowTile) computeFlow(pt);
     updateEnemies(dt);
+    updateBolts(dt);
     // pickups
     for (let i = pickups.length - 1; i >= 0; i--) {
       const p = pickups[i]; p.t += dt;
@@ -474,10 +597,11 @@ const Dungeon = (() => {
   }
 
   // ---------- Rendering ----------
-  const fogF = d => clamp(1.18 - d * 0.125, 0, 1);
+  let FOGK = 0.125;
+  const fogF = d => clamp(1.18 - d * FOGK, 0, 1);
 
   function enemyFrame(e) {
-    const a = Art.enemies[e.type];
+    const a = Art.enemies[e.art || e.type];
     switch (e.state) {
       case 'dead': return a.dead[e.deadT < 0.22 ? 0 : 1];
       case 'windup': return a.windup;
@@ -495,10 +619,10 @@ const Dungeon = (() => {
   // column [top, bot) window shrinks as nearer things cover the screen; dbuf keeps per-pixel depth for sprites.
   function castDungeon(dirX, dirY, plX, plY, flick) {
     px.fill(0xff000000); dbuf.fill(1e9);
-    const eye = P.ez, hz = horizon, posX = P.x, posY = P.y, fl = Art.tex.floor, ce = Art.tex.ceil;
+    const eye = P.ez, hz = horizon, posX = P.x, posY = P.y, fl = WT.floor, ce = WT.ceil, tr = TINT[0], tg = TINT[1], tb = TINT[2];
     const shade = (c, f, side) => {
       const k = f * side;
-      return 0xff000000 | ((((c >> 16) & 255) * k * 0.8) << 16) | ((((c >> 8) & 255) * k * 0.92) << 8) | ((c & 255) * k);
+      return 0xff000000 | ((((c >> 16) & 255) * k * tb) << 16) | ((((c >> 8) & 255) * k * tg) << 8) | ((c & 255) * k * tr);
     };
     lookDist = 99; lookType = 0;
     for (let x = 0; x < W; x++) {
@@ -672,11 +796,12 @@ const Dungeon = (() => {
 
     // sprites
     const list = [];
-    for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: 0, flash: e.hurt > 0.06, ref: e });
+    for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0, flash: e.hurt > 0.06, ref: e });
+    for (const b of bolts) list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h: 0.3, z: 0, az: b.z - 0.15, bright: true });
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt });
-    for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : floorAt(s.x, s.y); }
+    for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : s.az != null ? s.az : floorAt(s.x, s.y); }
     const eyeZ = town ? 0.5 : P.ez;
     list.sort((a, b) => b.depth - a.depth);
     lookThing = null;
@@ -694,7 +819,7 @@ const Dungeon = (() => {
       if (xa > xb || ya > yb) continue;
       let ffr, ffg, ffb, hr = 0, hg = 0, hb = 0;
       if (town) { const f = tfog(s.depth); ffr = ffg = ffb = f; hr = HR * (1 - f); hg = HG * (1 - f); hb = HB * (1 - f); }
-      else { const f = s.bright ? 1 : Math.min(1, fogF(s.depth) * flick); ffr = f; ffg = s.bright ? 1 : f * 0.92; ffb = s.bright ? 1 : f * 0.8; }
+      else { const f = s.bright ? 1 : Math.min(1, Math.max(s.ref && s.ref.boss ? 0.45 : 0, fogF(s.depth)) * flick); ffr = s.bright ? 1 : f * TINT[0]; ffg = s.bright ? 1 : f * TINT[1]; ffb = s.bright ? 1 : f * TINT[2]; }
       for (let x = xa; x <= xb; x++) {
         if (town && s.depth >= zbuf[x]) continue;
         const u = Math.min(fw - 1, ((x - x0) / swd * fw) | 0);
@@ -829,7 +954,7 @@ const Dungeon = (() => {
     // health bars over damaged monsters
     for (const e of enemies) {
       if (e.state === 'dead' || e.showHp <= 0 || !e.proj) continue;
-      const p = project(e.x, e.y, e.d.h + 0.12, dirX, dirY); if (!p) continue;
+      const p = project(e.x, e.y, e.d.h + 0.12 + (e.d.fly || 0), dirX, dirY); if (!p) continue;
       const w = Math.max(30, 70 / p.depth), x = p.x * sx - w / 2, y = p.y * sy;
       ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(x - 1, y - 1, w + 2, 7);
       ctx.fillStyle = '#c33'; ctx.fillRect(x, y, w * e.hp / e.maxHp, 5);
@@ -845,6 +970,18 @@ const Dungeon = (() => {
     }
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
 
+    // boss health bar
+    if (mode === 'dungeon' && bossAlive() && (bossRef.state !== 'idle' || bossRef.hp < bossRef.maxHp)) {
+      const w = Math.min(cw * 0.5, 460), x = cw / 2 - w / 2, y = 22;
+      ctx.textAlign = 'center'; ctx.font = 'bold 18px Georgia, serif';
+      ctx.fillStyle = '#000'; ctx.fillText(bossRef.d.name, cw / 2 + 2, y + 2); ctx.fillStyle = bossRef.boss === 'boss' ? '#ff9a6a' : '#e8cf8a'; ctx.fillText(bossRef.d.name, cw / 2, y);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(x - 2, y + 8, w + 4, 14);
+      ctx.fillStyle = '#5a1010'; ctx.fillRect(x, y + 10, w, 10);
+      ctx.fillStyle = '#d03a2a'; ctx.fillRect(x, y + 10, w * bossRef.hp / bossRef.maxHp, 10);
+      ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x, y + 10, w * bossRef.hp / bossRef.maxHp, 3);
+    }
+
     // crosshair
     ctx.fillStyle = 'rgba(255,240,200,0.6)'; ctx.fillRect(cw / 2 - 1, ch / 2 - 1, 3, 3);
 
@@ -859,7 +996,7 @@ const Dungeon = (() => {
     if (canUse() && !Game.dialog) {
       const key = Game.touch.on ? 'USE' : '[E]';
       const t = mode === 'town' ? `${key}  ${lookThing ? lookThing.prompt : 'Leave Brackenford'}`
-        : lookType === EXIT ? `${key}  Descend to level ${level + 1}` : `${key}  Climb back to the surface`;
+        : lookType === EXIT ? (bossAlive() ? `Sealed while ${bossRef.d.name} lives` : `${key}  Descend to level ${level + 1}`) : `${key}  Climb back to the surface`;
       ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
       const w = ctx.measureText(t).width + 30;
       Game.drawPanel(ctx, cw / 2 - w / 2, ch * 0.62, w, 36);
@@ -869,8 +1006,8 @@ const Dungeon = (() => {
 
     // level label + foes
     const alive = enemies.filter(e => e.state !== 'dead').length;
-    Game.drawPanel(ctx, 16, 16, 230, 54);
-    ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText(mode === 'town' ? 'Brackenford' : `Mossgate Crypt — L${level}`, 30, 39);
+    Game.drawPanel(ctx, 16, 16, 250, 54);
+    ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText(mode === 'town' ? 'Brackenford' : `${biome.name} — L${level}`, 30, 39);
     ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif';
     ctx.fillText(mode === 'town' ? 'A walled market town' : alive ? `${alive} foe${alive > 1 ? 's' : ''} stir in the dark` : 'The level is quiet', 30, 58);
 
@@ -907,10 +1044,11 @@ const Dungeon = (() => {
     ctx.closePath(); ctx.fill();
   }
 
+  const bossAlive = () => !!(bossRef && bossRef.state !== 'dead');
   function canUse() {
     if (mode === 'town') return !!lookThing || (lookDist < 1.5 && lookType === GATE);
     return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _sw: sw, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, _P: P, _sw: sw, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();

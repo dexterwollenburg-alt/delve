@@ -74,10 +74,10 @@ const Game = {
 
   enterDungeon() {
     this.startTransition(() => { this.scene = 'dungeon'; Dungeon.start(1); },
-      { title: 'DUNGEON LEVEL 1', sub: this.dungeonName, hint: 'WASD move · mouse or arrows turn · click / space to swing · E to use stairs' });
+      { title: 'DUNGEON LEVEL 1', sub: Dungeon.biomeName(1), hint: 'WASD move · mouse or arrows turn · click / space to swing · E to use stairs' });
   },
   descend(n) {
-    this.startTransition(() => Dungeon.start(n), { title: 'DUNGEON LEVEL ' + n, sub: this.dungeonName });
+    this.startTransition(() => Dungeon.start(n), Dungeon.cardFor(n));
   },
   surface() {
     releaseMouse();
@@ -258,7 +258,7 @@ Game.paused = false;
 function pauseGame() {
   if (Game.paused) return;
   Game.paused = true; Game.pausedAt = performance.now(); input.keys = {}; touch.stick = touch.look = null; touch.attackHeld = null;
-  $('pWhere').textContent = Game.scene === 'dungeon' ? `${Game.dungeonName} — level ${Dungeon.level}` : Game.scene === 'town' ? 'Brackenford' : 'Greenwatch Vale';
+  $('pWhere').textContent = Game.scene === 'dungeon' ? `${Dungeon.biomeName(Dungeon.level)} — level ${Dungeon.level}` : Game.scene === 'town' ? 'Brackenford' : 'Greenwatch Vale';
   $('pMsg').textContent = '';
   $('pause').classList.add('open');
   releaseMouse();

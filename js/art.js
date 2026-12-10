@@ -18,15 +18,15 @@ const Art = (() => {
   }
   const mix = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
 
-  function brickColor(x, y, seed) {
+  function brickColor(x, y, seed, base = [100, 90, 82], mortar = [38, 34, 32]) {
     const row = y >> 4, off = (row & 1) << 4, xx = (x + off) & 63, col = xx >> 5, lx = xx & 31, ly = y & 15;
     const n = hash2(x, y, seed + 7) * 0.18 - 0.09;
-    if (lx === 0 || ly === 0) return [38 + n * 40, 34 + n * 40, 32 + n * 40];
+    if (lx === 0 || ly === 0) return [mortar[0] + n * 40, mortar[1] + n * 40, mortar[2] + n * 40];
     let k = 1 + hash2(col, row, seed) * 0.3 - 0.15 + n;
     if (ly === 1) k += 0.2; if (lx === 1) k += 0.1; if (ly === 15) k -= 0.22; if (lx === 31) k -= 0.14;
     if (hash2(x >> 1, y >> 1, seed + 11) > 0.94) k -= 0.18;
     k += vnoise(x, y, 8, seed + 3) * 0.16 - 0.08;
-    return [100 * k, 90 * k, 82 * k];
+    return [base[0] * k, base[1] * k, base[2] * k];
   }
 
   const wall = gen((x, y) => brickColor(x, y, 1));
@@ -157,6 +157,162 @@ const Art = (() => {
     return p.frame();
   }
 
+
+  // ---------- More monsters (biomes past the crypt) ----------
+  const RAT = '#6b5a4c', RATD = '#4a3d33', RATL = '#8f7c6a', PINK = '#d89a9a';
+  function rat(o) {
+    const p = new Painter(32, 32), b = o.bob || 0, rise = o.rise || 0, sq = o.sq || 0, hy = 21 - rise + b;
+    p.line(22, 28, 29, 25 - b, PINK, 1); p.line(29, 25 - b, 30, 20, PINK, 1);
+    p.ellipse(16, 26 - rise * 0.4, 10 + sq, 5 - sq * 0.5, RATD); p.ellipse(16, 25.5 - rise * 0.4, 9 + sq, 4 - sq * 0.5, RAT); p.ellipse(12.5, 23.5 - rise * 0.4, 4, 1.5, RATL);
+    p.rect(8 + (o.legL || 0), 30, 3, 2, PINK); p.rect(21 - (o.legR || 0), 30, 3, 2, PINK);
+    p.ellipse(11.5, hy - 3.5, 2.3, 2.5, RATD); p.ellipse(20.5, hy - 3.5, 2.3, 2.5, RATD); p.px(11, hy - 3, PINK); p.px(20, hy - 3, PINK);
+    p.ellipse(16, hy, 5, 4, RAT); p.ellipse(16, hy + 2.5, 2.6, 2, RATL); p.px(15, hy + 3, '#2a1a1a'); p.px(16, hy + 3, '#2a1a1a');
+    p.px(14, hy - 1, '#ff3a2a'); p.px(18, hy - 1, '#ff3a2a');
+    if (o.mouth) { p.rect(14, hy + 4, 4, 1 + o.mouth, '#2a1010'); p.px(14, hy + 4, '#f4f0d8'); p.px(17, hy + 4, '#f4f0d8'); }
+    p.line(12, hy + 2, 7, hy + 1, '#bfb0a0', 1); p.line(20, hy + 2, 25, hy + 1, '#bfb0a0', 1);
+    return p.frame();
+  }
+  function ratDead(k) {
+    const p = new Painter(32, 32);
+    p.ellipse(16, 29, 10, 2.8 - k, RATD); p.ellipse(15, 28.6, 8, 1.9 - k * 0.6, RAT); p.line(25, 30, 30, 29, PINK, 1);
+    if (!k) { p.rect(9, 26, 2, 2, PINK); p.rect(21, 26, 2, 2, PINK); }
+    return p.frame();
+  }
+
+  const BATB = '#3a2c38', BATW = '#55404f', BATD = '#241a22';
+  function bat(o) {
+    const p = new Painter(32, 32), w = o.wing || 0, cy = 16 + (o.bob || 0);
+    const midY = [9, 14, 20][w], tipY = [4, 12, 24][w];
+    for (const sd of [-1, 1]) for (let k = 0; k <= 15; k++) {
+      const boneY = k < 6 ? lerp(cy - 1, midY, k / 6) : lerp(midY, tipY, (k - 6) / 9);
+      const lowY = cy + 4 - Math.max(0, k - 9) * 0.5 + (k % 5 < 2 ? 0 : 1.5);
+      const y0 = Math.min(boneY, lowY), y1 = Math.max(boneY, lowY);
+      p.rect(16 + sd * (3 + k) - (sd < 0 ? 0 : 0), y0, 1, y1 - y0 + 1, k % 5 === 0 ? BATD : BATW);
+      p.px(16 + sd * (3 + k), boneY, BATD);
+    }
+    p.ellipse(16, cy + 1, 3.6, 5, BATB);
+    p.rect(13, cy - 7, 2, 4, BATB); p.rect(17, cy - 7, 2, 4, BATB);
+    p.ellipse(16, cy - 3, 3.2, 2.8, BATB);
+    p.px(15, cy - 3, '#ff4030'); p.px(17, cy - 3, '#ff4030');
+    if (o.mouth) { p.rect(15, cy - 1, 3, 1 + o.mouth, '#1a0808'); p.px(15, cy - 1, '#f4f0d8'); p.px(17, cy - 1, '#f4f0d8'); }
+    return p.frame();
+  }
+  function batDead(k) {
+    const p = new Painter(32, 32);
+    p.ellipse(16, 30 - k, 9, 1.6, BATW); p.ellipse(16, 29.5 - k, 3, 2, BATB); p.px(15, 29 - k, '#5a1a1a');
+    return p.frame();
+  }
+
+  const HUSK = '#7d8a6c', HUSKD = '#5a664e', HUSKL = '#9aa884', RAG = '#4a4438', RAGD = '#2f2b24';
+  function husk(o) {
+    const p = new Painter(32, 32), b = o.bob || 0, x = o.lean || 0, hip = 21 + b;
+    p.rect(12 + x, hip, 3, 10 - (o.legL || 0), HUSKD); p.rect(17 + x, hip, 3, 10 - (o.legR || 0), HUSKD);
+    p.rect(11 + x, 31 - (o.legL || 0), 4, 1, RAGD); p.rect(17 + x, 31 - (o.legR || 0), 4, 1, RAGD);
+    const arm = (sx, ex, ey) => { p.line(sx, 11 + b, ex, ey, HUSKD, 3); p.rect(ex - 1, ey - 1, 3, 3, HUSKL); };
+    if (o.arm === 'up') { arm(10 + x, 6 + x, 1 + b); arm(22 + x, 26 + x, 1 + b); }
+    else if (o.arm === 'swing') { arm(10 + x, 13 + x, 22 + b); arm(22 + x, 19 + x, 22 + b); }
+    else { arm(10 + x, 6 + x, 16 + b); arm(22 + x, 26 + x, 16 + b); }
+    p.ellipse(16 + x, 15 + b, 6.5, 7, HUSKD); p.ellipse(15.3 + x, 14.6 + b, 5.6, 6.4, HUSK);
+    p.px(14 + x, 13 + b, HUSKL); p.px(13 + x, 15 + b, HUSKL); p.rect(17 + x, 17 + b, 2, 3, '#4a3a30');
+    p.rect(10 + x, hip - 1, 12, 4, RAG); for (let i = 0; i < 12; i += 2) p.px(10 + x + i, hip + 3, RAG); p.rect(10 + x, hip - 1, 12, 1, RAGD);
+    p.ellipse(16 + x, 6 + b, 4.2, 4.5, HUSK); p.rect(18 + x, 4 + b, 2, 6, HUSKD);
+    p.rect(13 + x, 5 + b, 2, 2, '#1a1c14'); p.rect(17 + x, 5 + b, 2, 2, '#1a1c14'); p.px(13 + x, 5 + b, '#d8e8a0'); p.px(18 + x, 5 + b, '#d8e8a0');
+    p.rect(14 + x, 9 + b, 4, o.arm === 'up' ? 2 : 1, '#2a1c18');
+    p.line(12 + x, 2 + b, 11 + x, 8 + b, '#2a2a20', 1); p.line(14 + x, 1 + b, 14 + x, 3 + b, '#2a2a20', 1); p.line(19 + x, 2 + b, 21 + x, 7 + b, '#2a2a20', 1);
+    return p.frame();
+  }
+  function huskDead(k) {
+    const p = new Painter(32, 32);
+    if (!k) { p.ellipse(16, 26, 7, 4, HUSKD); p.ellipse(15, 25.5, 6, 3.4, HUSK); p.ellipse(16, 20, 4, 3.5, HUSK); p.rect(10, 28, 12, 3, RAG); }
+    else { p.ellipse(16, 29.5, 11, 2.4, HUSKD); p.ellipse(15, 29, 9, 1.8, HUSK); p.ellipse(25, 29, 3.4, 2.4, HUSK); p.rect(8, 30, 10, 1, RAG); }
+    return p.frame();
+  }
+
+  const CAP = '#8a3a5a', CAPD = '#5e2440', CAPS = '#ecdcc4', STALK = '#d8ccb0', STALKD = '#a89c80', GLOW = '#9cf0d0';
+  function shambler(o) {
+    const p = new Painter(32, 32), b = o.bob || 0, puff = o.puff || 0;
+    p.line(14, 25 + b, 11 + (o.legL || 0), 31, STALKD, 2); p.line(18, 25 + b, 21 - (o.legR || 0), 31, STALKD, 2);
+    p.ellipse(16, 20 + b, 6, 7, STALKD); p.ellipse(15.4, 19.6 + b, 5, 6.4, STALK);
+    const ay = o.arm === 'up' ? 9 : o.arm === 'swing' ? 22 : 18;
+    p.line(10, 17 + b, 6, ay + b, STALKD, 2); p.line(22, 17 + b, 26, ay + b, STALKD, 2);
+    p.px(14, 18 + b, GLOW); p.px(17, 18 + b, GLOW); p.rect(15, 21 + b, 2, 1, '#5a4a3a');
+    const rx = 12 + puff, cy = 10 + b - puff * 0.5;
+    p.ellipse(16, cy, rx, 7 + puff * 0.5, CAPD); p.ellipse(15.5, cy - 0.6, rx - 1, 6.4 + puff * 0.5, CAP);
+    p.rect(17 - rx, cy + 1, rx * 2 - 2, 2, CAPD);
+    for (let x = 18 - rx; x < 14 + rx; x += 3) p.px(x, cy + 2, GLOW);
+    p.ellipse(11, cy - 3, 2, 1.4, CAPS); p.ellipse(18, cy - 4.5, 1.6, 1.2, CAPS); p.ellipse(22, cy - 1, 1.4, 1, CAPS); p.ellipse(8, cy, 1, 1, CAPS);
+    if (o.spores) for (let i = 0; i < 14; i++) p.px(4 + hash2(i, 1, 7) * 24, 2 + hash2(i, 2, 7) * 26, i & 1 ? GLOW : '#c8f0a0');
+    return p.frame();
+  }
+  function shamblerDead(k) {
+    const p = new Painter(32, 32);
+    if (!k) { p.ellipse(16, 27, 6, 4, STALKD); p.ellipse(19, 22, 11, 5, CAPD); p.ellipse(18.5, 21.5, 10, 4.4, CAP); p.ellipse(14, 20, 1.6, 1, CAPS); }
+    else { p.ellipse(16, 30, 13, 2, CAPD); p.ellipse(16, 29.6, 11, 1.4, CAP); p.ellipse(10, 30, 4, 1.2, STALK); }
+    return p.frame();
+  }
+
+  const IMP = '#c0402a', IMPD = '#842818', IMPL = '#e86a40', HORN = '#2a1a14', F1 = '#ffb030', F2 = '#ff6a18', F3 = '#fff0a0';
+  const flame = (p, x, y, r) => { p.ellipse(x, y, r, r * 1.15, F2); p.ellipse(x, y + r * 0.2, r * 0.65, r * 0.7, F1); p.ellipse(x, y + r * 0.3, r * 0.3, r * 0.35, F3); };
+  function imp(o) {
+    const p = new Painter(32, 32), b = o.bob || 0;
+    p.ellipse(9, 15 + b, 5, 6, '#3a1a14'); p.ellipse(23, 15 + b, 5, 6, '#3a1a14');
+    p.line(19, 24 + b, 26, 27, IMPD, 1); p.px(27, 26, IMPD); p.px(27, 28, IMPD);
+    p.line(14, 23 + b, 12 + (o.legL || 0), 30, IMPD, 2); p.line(18, 23 + b, 20 - (o.legR || 0), 30, IMPD, 2);
+    p.rect(10 + (o.legL || 0), 30, 3, 2, HORN); p.rect(19 - (o.legR || 0), 30, 3, 2, HORN);
+    p.ellipse(16, 19 + b, 5, 6, IMPD); p.ellipse(15.5, 18.6 + b, 4.2, 5.4, IMP); p.px(14, 17 + b, IMPL);
+    p.line(11, 16 + b, 8, 21 + b, IMPD, 2);
+    p.ellipse(16, 10 + b, 5, 4.5, IMP); p.rect(18, 8 + b, 2, 5, IMPD);
+    p.line(12, 7 + b, 9, 2 + b, HORN, 2); p.line(20, 7 + b, 23, 2 + b, HORN, 2);
+    p.rect(13, 9 + b, 2, 2, '#ffe040'); p.rect(17, 9 + b, 2, 2, '#ffe040'); p.px(14, 10 + b, '#3a1a00'); p.px(17, 10 + b, '#3a1a00');
+    p.rect(13, 13 + b, 6, 1, '#3a0a08'); p.px(14, 12 + b, '#f4f0d8'); p.px(17, 12 + b, '#f4f0d8');
+    if (o.arm === 'up') { p.line(21, 16 + b, 24, 8 + b, IMPD, 2); flame(p, 24.5, 4.5 + b, 3.6); }
+    else if (o.arm === 'swing') { p.line(21, 16 + b, 18, 23 + b, IMPD, 2); }
+    else { p.line(21, 16 + b, 24, 20 + b, IMPD, 2); flame(p, 24.5, 21 + b, 1.8); }
+    return p.frame();
+  }
+  function impDead(k) {
+    const p = new Painter(32, 32);
+    if (!k) { p.ellipse(16, 26, 5, 4, IMPD); p.ellipse(16, 21, 4.4, 3.6, IMP); p.line(13, 19, 11, 16, HORN, 2); p.line(19, 19, 21, 16, HORN, 2); }
+    else { p.ellipse(16, 30, 11, 1.8, '#2a1410'); p.ellipse(14, 29.5, 6, 1.4, IMPD); p.px(20, 29, F1); p.px(8, 30, F2); }
+    return p.frame();
+  }
+
+  const WR = '#a8c0d8', WRD = '#6e88a8', WRL = '#dcecf8', WRV = '#0c121a', WEYE = '#7af0ff';
+  function wraith(o) {
+    const p = new Painter(32, 32), b = o.bob || 0;
+    for (let y = 11; y < 32; y++) {
+      const w = 7 + (y - 11) * 0.45, x0 = Math.round(16 - w), x1 = Math.round(16 + w);
+      for (let x = x0; x <= x1; x++) {
+        const len = 26 + hash2(x >> 1, 4, 13) * 6 + (o.sway ? Math.sin(x * 0.7 + o.sway) * 1.5 : 0);
+        if (y + b > len) continue;
+        p.px(x, y + b, x > 16 + w * 0.55 ? WRD : (x + y) % 7 === 0 ? WRL : WR);
+      }
+    }
+    const ay = o.arm === 'up' ? 3 : o.arm === 'swing' ? 20 : 15;
+    for (const sd of [-1, 1]) {
+      p.line(16 + sd * 7, 13 + b, 16 + sd * 12, ay + b, WRD, 3);
+      p.line(16 + sd * 12, ay + b, 16 + sd * 14, ay + 3 + b, WRL, 1); p.line(16 + sd * 12, ay + b, 16 + sd * 12, ay + 4 + b, WRL, 1);
+    }
+    p.ellipse(16, 8 + b, 6, 6.5, WRD); p.ellipse(15.6, 7.6 + b, 5.2, 5.8, WR);
+    p.ellipse(16, 9.5 + b, 3.4, 4, WRV);
+    p.px(14, 8 + b, WEYE); p.px(17, 8 + b, WEYE); p.px(14, 9 + b, '#3ab0c8'); p.px(17, 9 + b, '#3ab0c8');
+    return p.frame();
+  }
+  function wraithDead(k) {
+    const p = new Painter(32, 32);
+    if (!k) { p.ellipse(16, 27, 10, 4, WR); p.ellipse(18, 26, 6, 2.6, WRD); p.ellipse(13, 24, 3, 2.6, WRD); }
+    else { p.ellipse(16, 30, 12, 1.6, WRD); p.ellipse(14, 29.6, 6, 1, WRL); }
+    return p.frame();
+  }
+
+  function bolt(kind, k) {
+    const p = new Painter(16, 16);
+    if (kind === 'ice') {
+      p.ellipse(8, 8, 5 + k, 5 + k, '#3ab0e0'); p.ellipse(8, 8, 3.4, 3.4, '#a8ecff'); p.rect(7, 2 - k, 2, 12 + k * 2, '#e8fcff'); p.rect(2 - k, 7, 12 + k * 2, 2, '#e8fcff');
+    } else { flame(p, 8, 8, 4.4 + k * 0.8); p.px(3, 3 + k, F1); p.px(12, 12 - k, F2); }
+    return p.frame();
+  }
+
   function brazier(k) {
     const p = new Painter(24, 32), IR = '#3a3632', IRL = '#5d5852';
     p.line(8, 31, 11, 20, IR, 2); p.line(16, 31, 13, 20, IR, 2); p.rect(11, 18, 2, 6, IR);
@@ -227,7 +383,60 @@ const Art = (() => {
       strike: slug({ sq: 2, mouth: 2.5 }),
       dead: [slugDead(0), slugDead(1)],
     },
+    rat: {
+      walk: [rat({ legL: 2, bob: 1 }), rat({ legR: 2 })], idle: rat({}),
+      windup: rat({ rise: 4, mouth: 1 }), strike: rat({ sq: 2, mouth: 2 }), dead: [ratDead(0), ratDead(1)],
+    },
+    bat: {
+      walk: [bat({ wing: 0 }), bat({ wing: 2, bob: 1 })], idle: bat({ wing: 1 }),
+      windup: bat({ wing: 0, bob: -2, mouth: 1 }), strike: bat({ wing: 2, bob: 2, mouth: 2 }), dead: [batDead(0), batDead(1)],
+    },
+    husk: {
+      walk: [husk({ legR: 2 }), husk({ legL: 2, bob: 1, lean: 1 })], idle: husk({}),
+      windup: husk({ arm: 'up', lean: 1 }), strike: husk({ arm: 'swing', lean: -1, bob: 1 }), dead: [huskDead(0), huskDead(1)],
+    },
+    shambler: {
+      walk: [shambler({ legR: 2 }), shambler({ legL: 2, bob: 1 })], idle: shambler({}),
+      windup: shambler({ arm: 'up', puff: 2 }), strike: shambler({ arm: 'swing', spores: 1, bob: 1 }), dead: [shamblerDead(0), shamblerDead(1)],
+    },
+    imp: {
+      walk: [imp({ legR: 2 }), imp({ legL: 2, bob: 1 })], idle: imp({}),
+      windup: imp({ arm: 'up' }), strike: imp({ arm: 'swing', bob: 1 }), dead: [impDead(0), impDead(1)],
+    },
+    wraith: {
+      walk: [wraith({ sway: 0 }), wraith({ sway: 2, bob: 1 })], idle: wraith({ sway: 1 }),
+      windup: wraith({ arm: 'up', bob: -1 }), strike: wraith({ arm: 'swing', bob: 1 }), dead: [wraithDead(0), wraithDead(1)],
+    },
   };
+  // Bosses: a tinted copy of a monster, with a crown for the true bosses (the crown needs 6 more rows on top).
+  function variant(set, tint, crown) {
+    const one = f => {
+      const pad = crown ? 6 : 0, p = new Painter(f.w, f.h + pad);
+      p.g.drawImage(f.canvas, 0, pad);
+      const im = p.g.getImageData(0, 0, p.w, p.h), d = im.data;
+      for (let i = 0; i < d.length; i += 4) { d[i] *= tint[0]; d[i + 1] *= tint[1]; d[i + 2] *= tint[2]; }
+      p.g.putImageData(im, 0, 0);
+      if (crown && f !== set.dead[1]) {
+        let top = -1, sx = 0, n = 0;
+        for (let y = pad; y < p.h && top < 0; y++) for (let x = 12; x <= 20; x++) if (d[(y * p.w + x) * 4 + 3] > 128) { top = y; }
+        for (let x = 12; x <= 20; x++) if (d[(top * p.w + x) * 4 + 3] > 128) { sx += x; n++; }
+        const cx = Math.round(sx / Math.max(1, n)), y0 = top - 4;
+        p.rect(cx - 4, y0 + 2, 9, 3, '#e8b830'); p.rect(cx - 4, y0 + 4, 9, 1, '#a87818');
+        p.px(cx - 4, y0, '#e8b830'); p.px(cx - 4, y0 + 1, '#e8b830'); p.px(cx, y0 - 1, '#fff0a0'); p.rect(cx, y0, 1, 2, '#e8b830'); p.px(cx + 4, y0, '#e8b830'); p.px(cx + 4, y0 + 1, '#e8b830');
+        p.px(cx, y0 + 3, '#d0302a'); p.px(cx - 2, y0 + 3, '#3ab0e0'); p.px(cx + 2, y0 + 3, '#3ab0e0');
+      }
+      return p.frame();
+    };
+    return { walk: set.walk.map(one), idle: one(set.idle), windup: one(set.windup), strike: one(set.strike), dead: set.dead.map(one) };
+  }
+  const E = enemies;
+  Object.assign(E, {
+    slug_m: variant(E.slug, [1.15, 0.7, 1.1]), skeleton_b: variant(E.skeleton, [1, 0.95, 0.85], true),
+    rat_m: variant(E.rat, [0.8, 0.75, 0.75]), husk_b: variant(E.husk, [0.8, 0.95, 1.1], true),
+    shambler_m: variant(E.shambler, [0.9, 1.1, 0.8]), shambler_b: variant(E.shambler, [1.1, 0.9, 1.15], true),
+    skeleton_m: variant(E.skeleton, [0.6, 0.5, 0.45]), imp_b: variant(E.imp, [1.1, 0.85, 0.7], true),
+    wraith_m: variant(E.wraith, [0.9, 0.85, 1]), wraith_b: variant(E.wraith, [1.05, 1.05, 1.1], true),
+  });
 
   // ---------- Town (daylight) textures ----------
   // Town walls are two storeys: each wall tile has an upper and a lower 64x64 texture.
@@ -464,13 +673,92 @@ const Art = (() => {
     return p.frame();
   }
 
+  // ---------- Biomes: every 5 dungeon levels the stone, light and monsters change ----------
+  const rock = (x, y, seed, base) => {
+    const n = vnoise(x, y, 16, seed) * 0.5 + vnoise(x, y, 8, seed + 1) * 0.3 + vnoise(x, y, 4, seed + 2) * 0.2;
+    const crack = Math.abs(vnoise(x, y, 16, seed + 3) - 0.5) < 0.025;
+    const k = (crack ? 0.45 : 0.7 + n * 0.55) + hash2(x, y, seed + 4) * 0.08 + Math.sin((y + n * 20) * 0.35) * 0.05;
+    return [base[0] * k, base[1] * k, base[2] * k];
+  };
+  const slabs = (x, y, seed, base, grout) => {
+    const ty = y >> 5, off = (ty & 1) << 4, xx = (x + off) & 63, tx = xx >> 5, lx = xx & 31, ly = y & 31;
+    if (lx === 0 || ly === 0) return grout;
+    let k = 0.9 + hash2(tx, ty, seed) * 0.25 + hash2(x, y, seed + 1) * 0.16 - 0.08 + vnoise(x, y, 8, seed + 2) * 0.24 - 0.12;
+    if (ly === 1) k += 0.12; if (lx === 1) k += 0.06; if (ly === 31) k -= 0.15; if (lx === 31) k -= 0.1;
+    return [base[0] * k, base[1] * k, base[2] * k];
+  };
+  function biomeSet(wall, accent, floor, ceil) { return { wall, accent, floor, ceil, exit, entrance }; }
+  const biomes = {
+    crypt: biomeSet(wall, moss, floor, ceil),
+    cistern: biomeSet(
+      gen((x, y) => brickColor(x, y, 101, [74, 88, 96], [22, 28, 32])),
+      gen((x, y) => {
+        let c = brickColor(x, y, 102, [74, 88, 96], [22, 28, 32]);
+        const len = 18 + hash2(x >> 1, 1, 103) * 46;
+        if (hash2(x >> 1, 0, 104) > 0.45 && y < len) c = mix(c, [36, 82, 74], (1 - y / len) * 0.65);
+        const m = vnoise(x, y, 8, 105) * 0.5 + (y / 64) * 0.8 - 0.75;
+        if (m > 0) c = mix(c, [40 + hash2(x, y, 106) * 20, 96, 84], Math.min(1, m * 5));
+        return c;
+      }),
+      gen((x, y) => {
+        const c = slabs(x, y, 107, [62, 70, 76], [16, 20, 24]);
+        const w = vnoise(x, y, 16, 108);
+        return w > 0.6 ? mix(c, [26, 38, 48], Math.min(1, (w - 0.6) * 12)).map((v, i) => v + (hash2(x, y, 109) > 0.97 ? 60 : 0)) : c;
+      }),
+      gen((x, y) => { const k = 0.6 + vnoise(x, y, 16, 110) * 0.4 + hash2(x, y, 111) * 0.08; return hash2(x, y, 112) > 0.985 ? [120, 150, 160] : [40 * k, 48 * k, 54 * k]; })),
+    fungal: biomeSet(
+      gen((x, y) => rock(x, y, 121, [106, 88, 106])),
+      paint(gen((x, y) => rock(x, y, 122, [98, 82, 100])), p => {
+        for (let i = 0; i < 7; i++) {
+          const x = 4 + hash2(i, 0, 123) * 56, y = 20 + hash2(i, 1, 123) * 40, h = 4 + hash2(i, 2, 123) * 6, r = 2 + hash2(i, 3, 123) * 3;
+          const glow = i & 1 ? ['#3ae0c0', '#a8fff0'] : ['#d058e0', '#ffb0ff'];
+          p.rect(x, y - h, 2, h, '#d8ccb0'); p.ellipse(x + 1, y - h, r + 1, r * 0.6 + 1, glow[0]); p.ellipse(x + 0.6, y - h - 0.6, r * 0.6, r * 0.35, glow[1]);
+        }
+      }),
+      gen((x, y) => {
+        let c = rock(x, y, 124, [62, 52, 44]);
+        const m = vnoise(x, y, 16, 125);
+        if (m > 0.55) c = mix(c, [46, 74, 40], Math.min(1, (m - 0.55) * 6));
+        if (hash2(x >> 1, y >> 1, 126) > 0.97) c = [110, 100, 90];
+        return c;
+      }),
+      gen((x, y) => rock(x, y, 127, [48, 40, 52]))),
+    cinder: biomeSet(
+      gen((x, y) => brickColor(x, y, 131, [58, 50, 48], [20, 14, 12])),
+      gen((x, y) => {
+        const c = rock(x, y, 132, [56, 46, 44]), v = Math.abs(vnoise(x, y, 16, 133) - 0.5);
+        if (v < 0.03) return [255, 150 + (0.03 - v) * 3000, 60];
+        if (v < 0.08) return mix(c, [200, 60, 20], (0.08 - v) * 14);
+        return c;
+      }),
+      gen((x, y) => {
+        const c = slabs(x, y, 134, [56, 48, 46], [14, 10, 8]), v = Math.abs(vnoise(x, y, 32, 135) - 0.5);
+        return v < 0.02 ? [230, 110, 40] : v < 0.05 ? mix(c, [150, 40, 16], (0.05 - v) * 20) : c;
+      }),
+      gen((x, y) => { const k = 0.5 + vnoise(x, y, 16, 136) * 0.5; return [36 * k, 30 * k, 30 * k]; })),
+    frost: biomeSet(
+      gen((x, y) => brickColor(x, y, 141, [132, 146, 166], [66, 76, 94])),
+      paint(gen((x, y) => {
+        const c = brickColor(x, y, 142, [132, 146, 166], [66, 76, 94]), m = vnoise(x, y, 8, 143) * 0.6 + vnoise(x, y, 4, 144) * 0.4;
+        return m > 0.55 ? mix(c, [224, 238, 250], Math.min(1, (m - 0.55) * 4)) : c;
+      }), p => {
+        p.rect(0, 0, 64, 3, '#e4f2fc');
+        for (let i = 0; i < 12; i++) { const x = (i * 5.3 + hash2(i, 0, 145) * 3) | 0, h = 4 + hash2(i, 1, 145) * 12; p.line(x, 2, x, 2 + h, '#cfe8f8', 2); p.px(x, 2 + h, '#ffffff'); }
+      }),
+      gen((x, y) => {
+        const c = slabs(x, y, 146, [118, 132, 150], [70, 80, 96]);
+        return hash2(x >> 2, y, 147) > 0.9 ? mix(c, [210, 230, 245], 0.5) : c;
+      }),
+      gen((x, y) => { const k = 0.65 + vnoise(x, y, 16, 148) * 0.35; return [88 * k, 100 * k, 116 * k]; })),
+  };
+
   return {
-    tex: { wall, moss, floor, ceil, exit, entrance },
+    tex: { wall, moss, floor, ceil, exit, entrance }, biomes,
     town: { plainUp, winUp, plainLo, winLo, doorLo, signs, townStone, gateUp, gateLo, cobble, sky, SKYW, SKYH },
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
     brazier: [brazier(0), brazier(1), brazier(2)],
-    gold: gold(), potion: potion(),
+    gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)] },
     sword: sword(),
     hero,
   };
