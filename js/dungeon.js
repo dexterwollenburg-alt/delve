@@ -566,9 +566,10 @@ const Dungeon = (() => {
   function drawArms(g, flick) {
     const walk = P.moving ? Math.sin(P.bob) : 0, bobX = walk * 0.018, bobY = -Math.abs(walk) * 0.025;
     const fr = swordFrame(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
+    const brace = sw.t >= 0 ? Math.sin(Math.PI * clamp(u * 1.4, 0, 1)) : 0;    // shield dips and tucks a little while you strike (moves only - turning it made the planks flicker)
     const hs = 1 - eq.sword, hd = 1 - eq.shield, list = [];
     // the back of the shield faces you (planks, straps, grip); its painted face points out at the foe
-    if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - hd * 0.1 + bobX * 0.7, y: -0.39 - hd * 0.45 + bobY, z: 0.72, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45, roll: 0.12, s: 0.72 }]);
+    if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - brace * 0.03 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.035 - hd * 0.45 + bobY, z: 0.72 - brace * 0.03, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45, roll: 0.12, s: 0.72 }]);
     // in the thrust the forearm lies flat behind the fist (wrist on top), running back to the lower-right corner
     const over = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
     const hx = fr.p[0] + bobX, hy = fr.p[1] + bobY - hs * 0.5, hz = fr.p[2];
