@@ -5,22 +5,46 @@
 const Quests = (() => {
   const MAX_ACTIVE = 3;
   let offers = [], active = [], done = 0;
-  const KINDS = [
-    { kind: 'kill', target: 'slug', name: 'Mire Slugs', base: 4, per: 7 },
-    { kind: 'kill', target: 'skeleton', name: 'Bone Rattlers', base: 3, per: 11 },
-    { kind: 'depth', name: 'depth' },
+  // monster hunts open up as you go deeper: 'from' is the first level they live on
+  const HUNTS = [
+    { target: 'slug', name: 'Mire Slugs', from: 1, per: 7, text: 'They foul the wells and eat the seed grain. Clear them out of the crypt.' },
+    { target: 'skeleton', name: 'Bone Rattlers', from: 1, per: 11, text: 'The dead walk below Mossgate. Put them back to rest.' },
+    { target: 'rat', name: 'Gnawers', from: 1, per: 6, text: 'Rats the size of dogs are coming up through the cellars. Thin them out.' },
+    { target: 'bat', name: 'Gloom Bats', from: 6, per: 9, text: 'Bats from the deep cistern foul the bell tower every night.' },
+    { target: 'husk', name: 'Drowned Husks', from: 6, per: 14, text: 'Something drowned keeps walking. My brother went down there. Lay them to rest.' },
+    { target: 'shambler', name: 'Spore Shamblers', from: 11, per: 13, text: 'Their spores are blowing up the stairs and rotting the crops. Burn them if you can.' },
+    { target: 'imp', name: 'Cinder Imps', from: 16, per: 16, text: 'Imps from the deep fires set the mill alight. Hunt them down.' },
+    { target: 'wraith', name: 'Frost Wraiths', from: 21, per: 18, text: 'The cold ones from the vaults freeze the river at midsummer. End them.' },
   ];
-  const POSTERS = ['Old Wenna, farmer', 'The Reeve of Brackenford', 'Brother Aldous', 'Hask the miller', 'Mother Pell', 'The Town Watch'];
+  const AREAS = [
+    { key: 'cistern', name: 'Drowned Cistern', from: 6 }, { key: 'fungal', name: 'Fungal Hollows', from: 11 },
+    { key: 'cinder', name: 'Cinder Deeps', from: 16 }, { key: 'frost', name: 'Frost Vaults', from: 21 },
+  ];
+  const POSTERS = ['Old Wenna, farmer', 'The Reeve of Brackenford', 'Brother Aldous', 'Hask the miller', 'Mother Pell', 'The Town Watch', 'Ysolde the Alchemist', 'The Bell-Ringer'];
+  let deepest = 1;
+  const pick = a => a[(Math.random() * a.length) | 0];
   function make() {
-    const k = KINDS[(Math.random() * KINDS.length) | 0], step = Math.min(6, done);
-    const by = POSTERS[(Math.random() * POSTERS.length) | 0];
-    if (k.kind === 'kill') {
-      const n = k.base + ((Math.random() * 3) | 0) + step;
-      return { kind: 'kill', target: k.target, n, have: 0, reward: Math.round(n * k.per * (1 + step * 0.1)), by,
-        title: `Cull ${n} ${k.name}`, text: k.target === 'slug' ? 'They foul the wells and eat the seed grain. Clear them out of Mossgate Crypt.' : 'The dead walk below Mossgate. Put them back to rest.' };
+    const step = Math.min(8, done), by = pick(POSTERS), reach = deepest + 3, r = Math.random();
+    // a guardian or boss bounty, once you are near the fifth level
+    if (r < 0.2 && reach >= 5) {
+      const top = Math.max(5, Math.floor(reach / 5) * 5), lvl = 5 * (1 + ((Math.random() * (top / 5)) | 0)), boss = lvl % 10 === 0;
+      const name = Dungeon.guardianName(lvl);
+      return { kind: 'guardian', n: 1, have: 0, level: lvl, reward: boss ? 80 + lvl * 12 : 40 + lvl * 8, by,
+        title: `Slay ${name.replace(/^The /, 'the ')}`, text: `${name} rules level ${lvl} of the crypt. ${boss ? 'A king\'s ransom for its head.' : 'It guards the stair down. Break its hold.'}` };
     }
-    const lvl = 2 + ((Math.random() * 2) | 0) + Math.floor(step / 2);
-    return { kind: 'depth', n: lvl, have: 0, reward: lvl * 28, by, title: `Reach level ${lvl} of the crypt`, text: 'Someone must chart how deep the crypt goes. Bring back word.' };
+    // clear a whole region
+    const areas = AREAS.filter(a => a.from <= reach);
+    if (r < 0.35 && areas.length) {
+      const a = pick(areas), n = 10 + ((Math.random() * 6) | 0);
+      return { kind: 'area', area: a.key, n, have: 0, reward: Math.round(n * (6 + a.from * 0.8) * (1 + step * 0.08)), by,
+        title: `Purge ${n} in the ${a.name.replace(/^The /, "")}`, text: `Anything that crawls in the ${a.name} counts. Make it safe to pass.` };
+    }
+    if (r < 0.5) {
+      const lvl = Math.min(deepest + 1 + ((Math.random() * 3) | 0), 2 + Math.floor(step / 2) + deepest);
+      return { kind: 'depth', n: Math.max(2, lvl), have: 0, reward: Math.max(2, lvl) * 28, by, title: `Reach level ${Math.max(2, lvl)} of the crypt`, text: 'Someone must chart how deep the crypt goes. Bring back word.' };
+    }
+    const k = pick(HUNTS.filter(h => h.from <= reach)), n = 3 + ((Math.random() * 3) | 0) + Math.min(6, step);
+    return { kind: 'kill', target: k.target, n, have: 0, reward: Math.round(n * k.per * (1 + step * 0.1)), by, title: `Cull ${n} ${k.name}`, text: k.text };
   }
   function fill() {
     for (let tries = 0; offers.length < 3 && tries < 50; tries++) {
@@ -32,16 +56,24 @@ const Quests = (() => {
   function onKill(type) {
     for (const q of active) if (q.kind === 'kill' && q.target === type && q.have < q.n) { q.have++; if (q.have === q.n) toast(q); }
   }
+  function onKillAt(type, area, boss, lvl) {
+    onKill(type);
+    for (const q of active) {
+      if (q.have >= q.n) continue;
+      if ((q.kind === 'area' && q.area === area) || (q.kind === 'guardian' && boss && q.level === lvl)) { q.have++; if (q.have === q.n) toast(q); }
+    }
+  }
   function onDepth(n) {
+    deepest = Math.max(deepest, n);
     for (const q of active) if (q.kind === 'depth' && q.have < q.n) { const was = q.have; q.have = Math.min(q.n, Math.max(q.have, n)); if (was < q.n && q.have === q.n) toast(q); }
   }
   function accept(i) { if (active.length >= MAX_ACTIVE) return false; active.push(offers.splice(i, 1)[0]); fill(); return true; }
   function turnIn(i) { const q = active[i]; if (!q || q.have < q.n) return 0; active.splice(i, 1); done++; return q.reward; }
   function abandon(i) { active.splice(i, 1); }
-  function save() { return { offers, active, done }; }
-  function load(d) { if (!d) return; offers = d.offers || []; active = d.active || []; done = d.done || 0; }
+  function save() { return { offers, active, done, deepest }; }
+  function load(d) { if (!d) return; offers = d.offers || []; active = d.active || []; done = d.done || 0; deepest = d.deepest || 1; }
   fill();
-  return { MAX_ACTIVE, onKill, onDepth, accept, turnIn, abandon, save, load, fill: () => fill(),
+  return { MAX_ACTIVE, onKill, onKillAt, onDepth, accept, turnIn, abandon, save, load, fill: () => fill(),
     get offers() { return offers; }, get active() { return active; }, get done() { return done; } };
 })();
 

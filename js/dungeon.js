@@ -386,7 +386,7 @@ const Dungeon = (() => {
   }
   function kill(e) {
     e.state = 'dead'; e.deadT = 0; e.hp = 0; Sfx.die();
-    Quests.onKill(e.type);
+    Quests.onKillAt(e.type, biome.key, !!e.boss, level);
     const g = randInt(Math.random, e.d.gold[0], e.d.gold[1]) + level - 1;
     pickups.push({ type: 'gold', amount: g, x: e.x + 0.15, y: e.y + 0.1, t: Math.random() * 6 });
     if (e.boss) {
@@ -1151,5 +1151,5 @@ const Dungeon = (() => {
     return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();
