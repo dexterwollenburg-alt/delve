@@ -1,0 +1,508 @@
+'use strict';
+// First-person dungeon: grid raycaster with billboard sprites, rendered at low res and scaled up.
+const Dungeon = (() => {
+  const H = 270, FOV = 0.66, TEXN = 64;
+  let W = 480, buf, bctx, img, px, zbuf;
+
+  function resize(aspect) {
+    W = Math.max(320, Math.min(640, Math.round(H * aspect)));
+    buf = makeCanvas(W, H); bctx = buf.getContext('2d');
+    img = bctx.createImageData(W, H); px = new Uint32Array(img.data.buffer);
+    zbuf = new Float32Array(W);
+  }
+
+  const WT = [null, Art.tex.wall, Art.tex.exit, Art.tex.entrance, Art.tex.moss];
+  const EXIT = 2, ENTRANCE = 3;
+
+  const DEFS = {
+    slug:     { name: 'Mire Slug',    hp: 9,  dmg: [2, 4], speed: 1.15, reach: 0.95, windup: 0.6,  strike: 0.3, recover: 0.55, h: 0.42, stagger: 1.0, gold: [1, 4] },
+    skeleton: { name: 'Bone Rattler', hp: 15, dmg: [3, 6], speed: 1.55, reach: 1.05, windup: 0.5,  strike: 0.3, recover: 0.65, h: 0.78, stagger: 0.4, gold: [3, 8] },
+  };
+
+  let map, MW = 0, MH = 0, explored, rooms, level = 1, rng;
+  let enemies = [], props = [], pickups = [], floaters = [];
+  let flow = null, flowTile = -1;
+  const P = { x: 2, y: 2, a: 0, bob: 0, moving: false, hurt: 0, shake: 0, stepT: 0 };
+  const SW_DUR = 0.42, SW_HIT = 0.17;
+  const sw = { t: -1, dir: 1, queued: false };
+  let time = 0, horizon = H / 2, lookType = 0, lookDist = 99;
+
+  // ---------- Generation ----------
+  function generate(lvl) {
+    level = lvl;
+    rng = mulberry32((Math.random() * 1e9) | 0);
+    MW = MH = 34 + Math.min(14, lvl * 2);
+    map = new Uint8Array(MW * MH).fill(1);
+    explored = new Uint8Array(MW * MH);
+    rooms = [];
+    const want = 6 + Math.min(6, lvl);
+    for (let t = 0; t < 600 && rooms.length < want; t++) {
+      const w = randInt(rng, 3, 7), h = randInt(rng, 3, 7);
+      const x = randInt(rng, 1, MW - w - 2), y = randInt(rng, 1, MH - h - 2);
+      if (rooms.some(r => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y)) continue;
+      rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1) });
+    }
+    for (const r of rooms) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) map[y * MW + x] = 0;
+    for (let i = 1; i < rooms.length; i++) {
+      let best = 0, bd = 1e9;
+      for (let j = 0; j < i; j++) { const d = Math.abs(rooms[i].cx - rooms[j].cx) + Math.abs(rooms[i].cy - rooms[j].cy); if (d < bd) { bd = d; best = j; } }
+      corridor(rooms[i], rooms[best]);
+    }
+    for (let k = 0; k < 2; k++) { const a = rooms[randInt(rng, 0, rooms.length - 1)], b = rooms[randInt(rng, 0, rooms.length - 1)]; if (a !== b) corridor(a, b); }
+    for (let i = 0; i < map.length; i++) if (map[i] === 1 && rng() < 0.2) map[i] = 4;
+
+    const start = rooms[0];
+    let exitRoom = rooms[1], fd = -1;
+    for (const r of rooms) { const d = Math.hypot(r.cx - start.cx, r.cy - start.cy); if (d > fd) { fd = d; exitRoom = r; } }
+    const ent = placeDoor(start, ENTRANCE);
+    placeDoor(exitRoom, EXIT);
+    P.x = ent.ix + 0.5; P.y = ent.iy + 0.5; P.a = Math.atan2(ent.iy - ent.y, ent.ix - ent.x);
+
+    enemies = []; props = []; pickups = []; floaters = [];
+    const others = rooms.slice(1);
+    const count = 3 + lvl * 2;
+    for (let i = 0, tries = 0; i < count && tries < 200; tries++) {
+      const r = others[randInt(rng, 0, others.length - 1)];
+      const x = r.x + 0.5 + rng() * (r.w - 1), y = r.y + 0.5 + rng() * (r.h - 1);
+      if (Math.hypot(x - P.x, y - P.y) < 6) continue;
+      if (enemies.some(e => Math.hypot(e.x - x, e.y - y) < 1)) continue;
+      const type = rng() < Math.max(0.2, 0.6 - lvl * 0.1) ? 'slug' : 'skeleton';
+      enemies.push(makeEnemy(type, x, y));
+      i++;
+    }
+    for (const r of rooms) {
+      if (r.w < 4 || r.h < 4) continue;
+      const cx = rng() < 0.5 ? r.x + 0.6 : r.x + r.w - 0.6, cy = rng() < 0.5 ? r.y + 0.6 : r.y + r.h - 0.6;
+      props.push({ type: 'brazier', x: cx, y: cy, ph: rng() * 3 });
+    }
+    flowTile = -1;
+  }
+  function corridor(a, b) {
+    let x = a.cx, y = a.cy;
+    const carve = () => { map[y * MW + x] = 0; };
+    if (rng() < 0.5) { while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } }
+    else { while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } }
+    carve();
+  }
+  function placeDoor(room, type) {
+    const c = [];
+    for (let x = room.x; x < room.x + room.w; x++) { c.push([x, room.y - 1, x, room.y]); c.push([x, room.y + room.h, x, room.y + room.h - 1]); }
+    for (let y = room.y; y < room.y + room.h; y++) { c.push([room.x - 1, y, room.x, y]); c.push([room.x + room.w, y, room.x + room.w - 1, y]); }
+    for (let i = c.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0; [c[i], c[j]] = [c[j], c[i]]; }
+    for (const [x, y, ix, iy] of c) if (map[y * MW + x] !== 0) { map[y * MW + x] = type; return { x, y, ix, iy }; }
+    const [x, y, ix, iy] = c[0]; map[y * MW + x] = type; return { x, y, ix, iy };
+  }
+  function makeEnemy(type, x, y) {
+    const d = DEFS[type], mult = 1 + (level - 1) * 0.25;
+    return { type, d, x, y, hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0 };
+  }
+
+  // ---------- World queries ----------
+  const solidTile = (x, y) => x < 0 || y < 0 || x >= MW || y >= MH || map[(y | 0) * MW + (x | 0)] !== 0;
+  const solidAt = (x, y, r) => solidTile(x - r, y - r) || solidTile(x + r, y - r) || solidTile(x - r, y + r) || solidTile(x + r, y + r);
+  function tryMove(o, nx, ny, r) {
+    if (!solidAt(nx, o.y, r)) o.x = nx;
+    if (!solidAt(o.x, ny, r)) o.y = ny;
+  }
+  function hasLOS(x0, y0, x1, y1) {
+    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 0.2);
+    for (let i = 1; i < n; i++) { const k = i / n; if (solidTile(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)) return false; }
+    return true;
+  }
+  function computeFlow(from) {
+    flowTile = from;
+    flow = new Int32Array(MW * MH).fill(1e9);
+    const q = [from]; flow[from] = 0;
+    for (let qi = 0; qi < q.length; qi++) {
+      const c = q[qi], cx = c % MW, cy = (c / MW) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy, ni = ny * MW + nx;
+        if (nx < 0 || ny < 0 || nx >= MW || ny >= MH || map[ni] !== 0 || flow[ni] <= flow[c] + 1) continue;
+        flow[ni] = flow[c] + 1; q.push(ni);
+      }
+    }
+  }
+
+  // ---------- Combat ----------
+  function startSwing() { sw.t = 0; Sfx.swing(); }
+  function doHit() {
+    const dX = Math.cos(P.a), dY = Math.sin(P.a);
+    let any = false;
+    for (const e of enemies) {
+      if (e.state === 'dead') continue;
+      const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy);
+      if (d > 1.6) continue;
+      if (d > 0.45 && (dx * dX + dy * dY) / d < 0.7) continue;
+      if (!hasLOS(P.x, P.y, e.x, e.y)) continue;
+      const dmg = 4 + ((Math.random() * 4) | 0);
+      e.hp -= dmg; e.hurt = 0.18; e.showHp = 3; any = true;
+      floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9, text: String(dmg), color: '#ffe08a', t: 0 });
+      tryMove(e, e.x + dx / d * 0.35, e.y + dy / d * 0.35, 0.25);
+      if (e.state === 'idle') { e.state = 'chase'; e.t = 0; }
+      if (e.state === 'windup' && Math.random() < e.d.stagger) { e.state = 'recover'; e.t = 0; }
+      if (e.hp <= 0) kill(e);
+    }
+    if (any) { Sfx.hit(); P.shake = Math.max(P.shake, 0.06); }
+  }
+  function kill(e) {
+    e.state = 'dead'; e.deadT = 0; e.hp = 0; Sfx.die();
+    const g = randInt(Math.random, e.d.gold[0], e.d.gold[1]) + level - 1;
+    pickups.push({ type: 'gold', amount: g, x: e.x + 0.15, y: e.y + 0.1, t: Math.random() * 6 });
+    if (Math.random() < 0.22) pickups.push({ type: 'potion', amount: 10, x: e.x - 0.2, y: e.y - 0.15, t: Math.random() * 6 });
+  }
+  function hurtPlayer(n) {
+    const pl = Game.player;
+    pl.hp = Math.max(0, pl.hp - n);
+    P.hurt = 0.5; P.shake = 0.3; Sfx.hurt();
+    if (pl.hp <= 0) Game.playerDied();
+  }
+
+  function stepToward(e, dt) {
+    const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
+    let tx, ty;
+    if (hasLOS(e.x, e.y, P.x, P.y)) { tx = dx / d; ty = dy / d; }
+    else {
+      const ex = e.x | 0, ey = e.y | 0;
+      let best = flow[ey * MW + ex], bx = ex, by = ey;
+      for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const v = flow[(ey + oy) * MW + ex + ox];
+        if (v < best) { best = v; bx = ex + ox; by = ey + oy; }
+      }
+      tx = bx + 0.5 - e.x; ty = by + 0.5 - e.y;
+      const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+    }
+    const sp = e.d.speed * dt;
+    tryMove(e, e.x + tx * sp, e.y + ty * sp, 0.25);
+    e.anim += dt * e.d.speed * 2.4;
+  }
+
+  function updateEnemies(dt) {
+    for (const e of enemies) {
+      if (e.state === 'dead') { e.deadT += dt; e.hurt = Math.max(0, e.hurt - dt); continue; }
+      e.hurt = Math.max(0, e.hurt - dt); e.showHp = Math.max(0, e.showHp - dt); e.t += dt;
+      const d = Math.hypot(P.x - e.x, P.y - e.y);
+      switch (e.state) {
+        case 'idle':
+          e.anim += dt * 0.6;
+          if (d < 8 && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
+          break;
+        case 'chase':
+          if (d <= e.d.reach) { e.state = 'windup'; e.t = 0; }
+          else if (d > 18) e.state = 'idle';
+          else stepToward(e, dt);
+          break;
+        case 'windup':
+          if (e.t >= e.d.windup) {
+            e.state = 'strike'; e.t = 0;
+            if (d <= e.d.reach + 0.45 && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.mult));
+          }
+          break;
+        case 'strike': if (e.t >= e.d.strike) { e.state = 'recover'; e.t = 0; } break;
+        case 'recover': if (e.t >= e.d.recover) { e.state = 'chase'; e.t = 0; } break;
+      }
+    }
+    // keep monsters apart from each other and from the player
+    const live = enemies.filter(e => e.state !== 'dead');
+    for (let i = 0; i < live.length; i++) {
+      const a = live[i];
+      for (let j = i + 1; j < live.length; j++) {
+        const b = live[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        if (d < 0.55 && d > 0.0001) { const p = (0.55 - d) / 2; tryMove(a, a.x - dx / d * p, a.y - dy / d * p, 0.25); tryMove(b, b.x + dx / d * p, b.y + dy / d * p, 0.25); }
+      }
+      const dx = a.x - P.x, dy = a.y - P.y, d = Math.hypot(dx, dy);
+      if (d < 0.6 && d > 0.0001) tryMove(a, a.x + dx / d * (0.6 - d), a.y + dy / d * (0.6 - d), 0.25);
+    }
+  }
+
+  // ---------- Update ----------
+  function start(n) { generate(n); sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0; }
+
+  function update(dt, input) {
+    time += dt;
+    if (!input) return;
+    P.hurt = Math.max(0, P.hurt - dt); P.shake = Math.max(0, P.shake - dt);
+    const k = input.keys;
+    const turn = ((k.ArrowRight ? 1 : 0) - (k.ArrowLeft ? 1 : 0)) * 2.6 * dt + input.mouseDX * 0.0024;
+    P.a += turn;
+    const f = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
+    const s = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    const dX = Math.cos(P.a), dY = Math.sin(P.a);
+    let mx = dX * f - dY * s, my = dY * f + dX * s;
+    const ml = Math.hypot(mx, my);
+    P.moving = ml > 0;
+    if (ml > 0) {
+      const sp = 3.0 * dt / ml;
+      const nx = P.x + mx * sp, ny = P.y + my * sp;
+      const blocked = (x, y) => enemies.some(e => e.state !== 'dead' && Math.hypot(e.x - x, e.y - y) < 0.5);
+      if (!blocked(nx, P.y)) tryMove(P, nx, P.y, 0.22);
+      if (!blocked(P.x, ny)) tryMove(P, P.x, ny, 0.22);
+      P.bob += dt * 9;
+      P.stepT += dt; if (P.stepT > 0.42) { P.stepT = 0; Sfx.step(); }
+    }
+    // sword
+    if (input.attack) { if (sw.t < 0) startSwing(); else if (sw.t > SW_DUR * 0.4) sw.queued = true; }
+    if (sw.t >= 0) {
+      const prev = sw.t; sw.t += dt;
+      if (prev < SW_HIT && sw.t >= SW_HIT) doHit();
+      if (sw.t >= SW_DUR) { sw.t = -1; sw.dir *= -1; if (sw.queued) { sw.queued = false; startSwing(); } }
+    }
+    // doors
+    if (input.pressed.KeyE && lookDist < 1.5) {
+      if (lookType === EXIT) { Game.descend(level + 1); return; }
+      if (lookType === ENTRANCE) { Game.surface(); return; }
+    }
+    const pt = (P.y | 0) * MW + (P.x | 0);
+    if (pt !== flowTile) computeFlow(pt);
+    updateEnemies(dt);
+    // pickups
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const p = pickups[i]; p.t += dt;
+      if (Math.hypot(p.x - P.x, p.y - P.y) < 0.55) {
+        const pl = Game.player;
+        if (p.type === 'gold') { pl.gold += p.amount; Sfx.coin(); floaters.push({ x: p.x, y: p.y, z: 0.3, text: '+' + p.amount + ' gold', color: '#ffd84a', t: 0 }); }
+        else { pl.hp = Math.min(pl.maxHp, pl.hp + p.amount); Sfx.potion(); floaters.push({ x: p.x, y: p.y, z: 0.3, text: '+' + p.amount + ' hp', color: '#ff8a7a', t: 0 }); }
+        pickups.splice(i, 1);
+      }
+    }
+    for (let i = floaters.length - 1; i >= 0; i--) { floaters[i].t += dt; if (floaters[i].t > 1.1) floaters.splice(i, 1); }
+    // auto-map
+    const r = 3;
+    for (let y = Math.max(0, (P.y | 0) - r); y <= Math.min(MH - 1, (P.y | 0) + r); y++)
+      for (let x = Math.max(0, (P.x | 0) - r); x <= Math.min(MW - 1, (P.x | 0) + r); x++) explored[y * MW + x] = 1;
+  }
+
+  // ---------- Rendering ----------
+  const fogF = d => clamp(1.18 - d * 0.125, 0, 1);
+
+  function enemyFrame(e) {
+    const a = Art.enemies[e.type];
+    switch (e.state) {
+      case 'dead': return a.dead[e.deadT < 0.22 ? 0 : 1];
+      case 'windup': return a.windup;
+      case 'strike': return a.strike;
+      case 'chase': return a.walk[Math.floor(e.anim) & 1];
+      case 'recover': return a.idle;
+      default: return a.walk[Math.floor(e.anim) & 1];
+    }
+  }
+
+  function render(ctx, cw, ch) {
+    const dirX = Math.cos(P.a), dirY = Math.sin(P.a), plX = -dirY * FOV, plY = dirX * FOV;
+    horizon = H / 2 + (P.moving ? Math.sin(P.bob) * 1.6 : 0) + (P.shake > 0 ? (Math.random() - 0.5) * P.shake * 14 : 0);
+    const flick = 1 + Math.sin(time * 9.1) * 0.025 + Math.sin(time * 23.3) * 0.015;
+    const posX = P.x, posY = P.y, fl = Art.tex.floor, ce = Art.tex.ceil;
+    const rx0 = dirX - plX, ry0 = dirY - plY, rx1 = dirX + plX, ry1 = dirY + plY, half = H * 0.5;
+
+    // floor + ceiling
+    for (let y = 0; y < H; y++) {
+      const p = y - horizon, row = y * W;
+      const dist = Math.abs(p) < 0.5 ? 1e9 : half / Math.abs(p);
+      const f = Math.min(1, fogF(dist) * flick);
+      if (f <= 0.01) { px.fill(0xff000000, row, row + W); continue; }
+      const fr = f, fg = f * 0.92, fb = f * 0.8;
+      const sx = dist * (rx1 - rx0) / W, sy = dist * (ry1 - ry0) / W;
+      let fx = posX + dist * rx0, fy = posY + dist * ry0;
+      const tex = p > 0 ? fl : ce;
+      for (let x = 0; x < W; x++) {
+        const c = tex[((((fy * TEXN) | 0) & 63) << 6) | (((fx * TEXN) | 0) & 63)];
+        px[row + x] = 0xff000000 | ((((c >> 16) & 255) * fb) << 16) | ((((c >> 8) & 255) * fg) << 8) | ((c & 255) * fr);
+        fx += sx; fy += sy;
+      }
+    }
+
+    // walls
+    for (let x = 0; x < W; x++) {
+      const camX = 2 * x / W - 1, rdx = dirX + plX * camX, rdy = dirY + plY * camX;
+      let mx = posX | 0, my = posY | 0;
+      const ddx = rdx === 0 ? 1e30 : Math.abs(1 / rdx), ddy = rdy === 0 ? 1e30 : Math.abs(1 / rdy);
+      let stx, sty, sdx, sdy;
+      if (rdx < 0) { stx = -1; sdx = (posX - mx) * ddx; } else { stx = 1; sdx = (mx + 1 - posX) * ddx; }
+      if (rdy < 0) { sty = -1; sdy = (posY - my) * ddy; } else { sty = 1; sdy = (my + 1 - posY) * ddy; }
+      let side = 0, t = 1;
+      for (let g = 0; g < 256; g++) {
+        if (sdx < sdy) { sdx += ddx; mx += stx; side = 0; } else { sdy += ddy; my += sty; side = 1; }
+        if (mx < 0 || my < 0 || mx >= MW || my >= MH) { t = 1; break; }
+        t = map[my * MW + mx]; if (t) break;
+      }
+      const perp = Math.max(0.0001, side === 0 ? sdx - ddx : sdy - ddy);
+      zbuf[x] = perp;
+      if (x === (W >> 1)) { lookDist = perp; lookType = t; }
+      const lineH = H / perp, top = horizon - lineH / 2;
+      let wallX = side === 0 ? posY + perp * rdy : posX + perp * rdx; wallX -= Math.floor(wallX);
+      let texX = (wallX * TEXN) | 0;
+      if (side === 0 && rdx > 0) texX = 63 - texX;
+      if (side === 1 && rdy < 0) texX = 63 - texX;
+      const tex = WT[t] || WT[1];
+      let f = Math.min(1, fogF(perp) * flick) * (side === 1 ? 0.78 : 1);
+      if (t === EXIT || t === ENTRANCE) f = Math.min(1, f * 1.25 + 0.08);
+      const fr = f, fg = f * 0.92, fb = f * 0.8;
+      const step = TEXN / lineH, y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(horizon + lineH / 2));
+      let tp = (y0 - top) * step;
+      for (let y = y0; y <= y1; y++) {
+        const c = tex[(((tp | 0) & 63) << 6) | texX]; tp += step;
+        px[y * W + x] = 0xff000000 | ((((c >> 16) & 255) * fb) << 16) | ((((c >> 8) & 255) * fg) << 8) | ((c & 255) * fr);
+      }
+    }
+
+    // sprites
+    const list = [];
+    for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: 0, flash: e.hurt > 0.06, ref: e });
+    for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
+    for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
+    for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; }
+    list.sort((a, b) => b.depth - a.depth);
+    for (const s of list) {
+      if (s.depth < 0.15) continue;
+      const fr = s.f, fw = fr.w, fh = fr.h, data = fr.data;
+      const scrX = (W / 2) * (1 + s.tx / s.depth);
+      const sh = s.h * H / s.depth, swd = sh * fw / fh;
+      const bottom = horizon + half / s.depth - s.z * H / s.depth, top = bottom - sh;
+      const x0 = scrX - swd / 2;
+      if (s.ref) s.ref.proj = { x: scrX, top, depth: s.depth };
+      const xa = Math.max(0, Math.ceil(x0)), xb = Math.min(W - 1, Math.floor(x0 + swd));
+      const ya = Math.max(0, Math.ceil(top)), yb = Math.min(H - 1, Math.floor(bottom));
+      if (xa > xb || ya > yb) continue;
+      let f = s.bright ? 1 : Math.min(1, fogF(s.depth) * flick);
+      const ffr = f, ffg = s.bright ? 1 : f * 0.92, ffb = s.bright ? 1 : f * 0.8;
+      for (let x = xa; x <= xb; x++) {
+        if (s.depth >= zbuf[x]) continue;
+        const u = Math.min(fw - 1, ((x - x0) / swd * fw) | 0);
+        for (let y = ya; y <= yb; y++) {
+          const v = Math.min(fh - 1, ((y - top) / sh * fh) | 0);
+          const c = data[v * fw + u];
+          if ((c >>> 24) < 128) continue;
+          px[y * W + x] = s.flash ? 0xffd8d8ff
+            : 0xff000000 | ((((c >> 16) & 255) * ffb) << 16) | ((((c >> 8) & 255) * ffg) << 8) | ((c & 255) * ffr);
+        }
+      }
+    }
+
+    bctx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(buf, 0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = true;
+    drawOverlay(ctx, cw, ch, dirX, dirY);
+  }
+
+  function project(x, y, z, dirX, dirY) {
+    const dx = x - P.x, dy = y - P.y, depth = dirX * dx + dirY * dy;
+    if (depth < 0.2) return null;
+    const sx = (W / 2) * (1 + ((dirX * dy - dirY * dx) / FOV) / depth);
+    if (sx < 0 || sx >= W || depth > zbuf[sx | 0]) return null;
+    return { x: sx, y: horizon + (H / 2) / depth - z * H / depth, depth };
+  }
+
+  function drawSword(ctx, cw, ch) {
+    const img = Art.sword, k = ch * 0.72 / 58, pvx = 8, pvy = 45;
+    const walk = P.moving ? Math.sin(P.bob) : 0;
+    const idle = [0.74 * cw + walk * 8, 0.97 * ch + Math.abs(walk) * 10, -0.32];
+    const poses = sw.dir === 1
+      ? [idle, [0.88 * cw, 0.86 * ch, 0.6], [0.2 * cw, 0.95 * ch, -1.75], idle]
+      : [idle, [0.3 * cw, 0.86 * ch, -1.2], [0.9 * cw, 0.97 * ch, 1.55], idle];
+    const keys = [0, 0.28, 0.56, 1];
+    const poseAt = u => {
+      let i = 0; while (i < 2 && u > keys[i + 1]) i++;
+      const t = smooth(clamp((u - keys[i]) / (keys[i + 1] - keys[i]), 0, 1));
+      return [lerp(poses[i][0], poses[i + 1][0], t), lerp(poses[i][1], poses[i + 1][1], t), lerp(poses[i][2], poses[i + 1][2], t)];
+    };
+    const u = sw.t >= 0 ? sw.t / SW_DUR : 0;
+    const [x, y, rot] = sw.t >= 0 ? poseAt(u) : idle;
+    // slash trail
+    if (sw.t >= 0 && u > 0.28 && u < 0.72) {
+      const pts = [], n = 10, u0 = Math.max(0.28, u - 0.12);
+      for (let i = 0; i <= n; i++) {
+        const [sx, sy, sr] = poseAt(lerp(u0, Math.min(u, 0.56), i / n));
+        const L = 46 * k, Lm = 33 * k;
+        pts.push([[sx + Math.sin(sr) * L, sy - Math.cos(sr) * L], [sx + Math.sin(sr) * Lm, sy - Math.cos(sr) * Lm]]);
+      }
+      const a = u < 0.56 ? 0.32 : 0.32 * (1 - (u - 0.56) / 0.16);
+      ctx.fillStyle = `rgba(235,245,255,${a})`;
+      ctx.beginPath(); ctx.moveTo(pts[0][0][0], pts[0][0][1]);
+      for (const p of pts) ctx.lineTo(p[0][0], p[0][1]);
+      for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][1][0], pts[i][1][1]);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, -pvx * k, -pvy * k, img.width * k, img.height * k);
+    ctx.restore();
+  }
+
+  function drawOverlay(ctx, cw, ch, dirX, dirY) {
+    const sx = cw / W, sy = ch / H;
+    // health bars over damaged monsters
+    for (const e of enemies) {
+      if (e.state === 'dead' || e.showHp <= 0 || !e.proj) continue;
+      const p = project(e.x, e.y, e.d.h + 0.12, dirX, dirY); if (!p) continue;
+      const w = Math.max(30, 70 / p.depth), x = p.x * sx - w / 2, y = p.y * sy;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(x - 1, y - 1, w + 2, 7);
+      ctx.fillStyle = '#c33'; ctx.fillRect(x, y, w * e.hp / e.maxHp, 5);
+    }
+    // floating numbers
+    ctx.textAlign = 'center';
+    for (const f of floaters) {
+      const p = project(f.x, f.y, f.z + f.t * 0.35, dirX, dirY); if (!p) continue;
+      ctx.globalAlpha = clamp(1.3 - f.t, 0, 1);
+      ctx.font = `bold ${Math.round(clamp(30 / p.depth, 14, 30))}px Georgia, serif`;
+      ctx.fillStyle = '#000'; ctx.fillText(f.text, p.x * sx + 2, p.y * sy + 2);
+      ctx.fillStyle = f.color; ctx.fillText(f.text, p.x * sx, p.y * sy);
+    }
+    ctx.globalAlpha = 1; ctx.textAlign = 'left';
+
+    drawSword(ctx, cw, ch);
+
+    // crosshair
+    ctx.fillStyle = 'rgba(255,240,200,0.6)'; ctx.fillRect(cw / 2 - 1, ch / 2 - 1, 3, 3);
+
+    // hurt vignette
+    if (P.hurt > 0) {
+      const g = ctx.createRadialGradient(cw / 2, ch / 2, ch * 0.25, cw / 2, ch / 2, ch * 0.8);
+      g.addColorStop(0, 'rgba(160,0,0,0)'); g.addColorStop(1, `rgba(160,0,0,${P.hurt})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+    }
+
+    // door prompt
+    if (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE)) {
+      const t = lookType === EXIT ? `[E]  Descend to level ${level + 1}` : '[E]  Climb back to the surface';
+      ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
+      const w = ctx.measureText(t).width + 30;
+      Game.drawPanel(ctx, cw / 2 - w / 2, ch * 0.62, w, 36);
+      ctx.fillStyle = '#e8cf8a'; ctx.fillText(t, cw / 2, ch * 0.62 + 24);
+      ctx.textAlign = 'left';
+    }
+
+    // level label + foes
+    const alive = enemies.filter(e => e.state !== 'dead').length;
+    Game.drawPanel(ctx, 16, 16, 230, 54);
+    ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText(`Mossgate Crypt — L${level}`, 30, 39);
+    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif';
+    ctx.fillText(alive ? `${alive} foe${alive > 1 ? 's' : ''} stir in the dark` : 'The level is quiet', 30, 58);
+
+    drawMinimap(ctx, cw);
+    Game.drawStats(ctx, cw, ch);
+    if (!Game.input.locked) {
+      ctx.font = '13px Georgia, serif'; ctx.fillStyle = 'rgba(230,220,200,0.7)'; ctx.textAlign = 'center';
+      ctx.fillText('Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · E use', cw / 2, ch - 14);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  function drawMinimap(ctx, cw) {
+    const s = 4, w = MW * s, h = MH * s, x0 = cw - w - 16, y0 = 16;
+    ctx.fillStyle = 'rgba(10,8,6,0.75)'; ctx.fillRect(x0 - 6, y0 - 6, w + 12, h + 12);
+    ctx.strokeStyle = '#6d5530'; ctx.strokeRect(x0 - 5.5, y0 - 5.5, w + 11, h + 11);
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+      const i = y * MW + x; if (!explored[i]) continue;
+      const t = map[i];
+      ctx.fillStyle = t === 0 ? '#5a4f42' : t === EXIT ? '#4fe07a' : t === ENTRANCE ? '#f0d890' : '#2a241e';
+      if (t !== 1 && t !== 4) ctx.fillRect(x0 + x * s, y0 + y * s, s, s);
+    }
+    const px_ = x0 + P.x * s, py_ = y0 + P.y * s;
+    ctx.fillStyle = '#ffdf70'; ctx.beginPath();
+    ctx.moveTo(px_ + Math.cos(P.a) * 6, py_ + Math.sin(P.a) * 6);
+    ctx.lineTo(px_ + Math.cos(P.a + 2.4) * 4, py_ + Math.sin(P.a + 2.4) * 4);
+    ctx.lineTo(px_ + Math.cos(P.a - 2.4) * 4, py_ + Math.sin(P.a - 2.4) * 4);
+    ctx.closePath(); ctx.fill();
+  }
+
+  return { resize, start, update, render, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
+})();
