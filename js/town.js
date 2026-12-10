@@ -62,7 +62,7 @@ const Town = (() => {
     '3333333333443333333333',
   ];
   const MW = ROWS[0].length, MH = ROWS.length;
-  const SMITH_COST = [30, 70, 140, 250, 400], ARMOUR_COST = [25, 60, 120, 210, 340], POTION_COST = 12, REST_COST = 5;
+  const ARMOUR_COST = [25, 60, 120, 210, 340], POTION_COST = 12, REST_COST = 5;
 
   function personThing(id, kind, x, y, name, prompt, extra) {
     const f = Art.folk[kind];
@@ -80,6 +80,7 @@ const Town = (() => {
       personThing('alchemist', 'alchemist', 17.5, 3.45, 'Ysolde the Alchemist', 'Talk to Ysolde (potions)'),
       personThing('armourer', 'armourer', 3.45, 6.5, 'Brannoc the Armourer', 'Talk to Brannoc (armour)'),
       personThing('innkeep', 'innkeep', 18.55, 6.5, 'Marta of the Tipsy Wren', 'Talk to Marta (inn)'),
+      personThing('bowyer', 'bowyer', 17.5, 9.4, 'Wren the Bowyer', 'Talk to Wren (bows)'),
       personThing('guard', 'guard', 8.5, 10.35, 'Gate Warden Hollis', 'Talk to Hollis (guard)'),
       personThing('farmer', 'farmer', 8.5, 7.5, 'Pip the farmer', 'Talk to Pip', { dot: '#c8c0b0', wander: { x0: 4, x1: 18, y0: 3.3, y1: 9.6, wait: 1 } }),
       personThing('maid', 'maid', 14.5, 5.5, 'Elsie', 'Talk to Elsie', { dot: '#c8c0b0', wander: { x0: 4, x1: 18, y0: 3.3, y1: 9.6, wait: 3 } }),
@@ -122,18 +123,82 @@ const Town = (() => {
   function pay(cost) { if (Game.player.gold < cost) { Sfx.hurt(); return false; } Game.player.gold -= cost; Sfx.coin(); Game.save(); return true; }
 
   const P = () => Game.player;
+  // a shop page: every item with its stats, buy it or (if you own it) take it in hand
+  const LISTS = { melee: Gear.MELEE, ranged: Gear.RANGED, shield: Gear.SHIELDS, ammo: Gear.AMMO };
+  function equip(cat, id) {
+    const p = P();
+    if (cat === 'melee') { p.melee = id; p.hand = 'melee'; p.swordOn = true; }
+    if (cat === 'ranged') { p.ranged = id; p.hand = 'ranged'; p.swordOn = true; }
+    if (cat === 'shield') { p.shield = id; p.shieldOn = true; }
+    Game.save();
+  }
+  const inHand = (cat, id) => (cat === 'melee' && P().melee === id && P().hand === 'melee') || (cat === 'ranged' && P().ranged === id && P().hand === 'ranged') || (cat === 'shield' && P().shield === id);
+  function shop(t, cat, msg) {
+    Gear.ensure();
+    const L = LISTS[cat], opts = [], p = P();
+    for (const id in L) {
+      const it = L[id], info = `<br><span class="dim">${Gear.describe(id)}${it.note && cat !== 'ammo' ? ' · ' + it.note : ''}</span>`;
+      if (cat === 'ammo') {
+        opts.push([`${it.name} · ${it.cost}g${info}<br><span class="dim">you have ${p.ammo[id] || 0} · for ${it.for === 'bolt' ? 'crossbows' : 'bows'}</span>`, () => {
+          if (pay(it.cost)) { p.ammo[id] = (p.ammo[id] || 0) + it.pack; if (Gear.ranged() && Gear.ranged().ammo === it.for) p.ammoSel = id; shop(t, cat, `${it.pack} ${it.name.toLowerCase()} into your quiver.`); }
+          else shop(t, cat, `${it.cost} gold for those.`);
+        }, p.gold < it.cost]);
+      } else if (Gear.owns(id)) {
+        opts.push([inHand(cat, id) ? `${it.name} <span class="dim">(in hand)</span>${info}` : `Take up your ${it.name}${info}`, () => { equip(cat, id); shop(t, cat, `You take up the ${it.name.toLowerCase()}.`); }, inHand(cat, id)]);
+      } else {
+        opts.push([`Buy ${it.name} · ${it.cost}g${info}`, () => {
+          if (!pay(it.cost)) { shop(t, cat, `The ${it.name.toLowerCase()} is ${it.cost} gold.`); return; }
+          p.owned.push(id); equip(cat, id);
+          let extra = '';
+          if (cat === 'ranged') { const k = it.ammo === 'bolt' ? 'ironbolt' : 'iron'; p.ammo[k] = (p.ammo[k] || 0) + 12; p.ammoSel = k; extra = ` I've thrown in a dozen ${it.ammo === 'bolt' ? 'iron bolts' : 'iron arrows'}.`; }
+          if (it.two) extra = ' Mind, it takes both hands, so your shield rides on your back while you wield it.';
+          shop(t, cat, `A fine choice. The ${it.name.toLowerCase()} is yours.${extra}`);
+        }, p.gold < it.cost]);
+      }
+    }
+    opts.push(['Back', () => (talk[t.id] || talk[t.kind])(t)]);
+    const head = { melee: 'Blades, axes, maces and polearms, all forged here.', ranged: 'Bows and crossbows. Each comes with a dozen shafts to start you off.', shield: 'A shield stops part of every blow while it is raised.', ammo: 'Arrows for bows, bolts for crossbows.' }[cat];
+    show(t, (msg ? msg + '<br>' : '') + `<span class="dim">${head}</span>`, opts);
+  }
+  function pack() {
+    Gear.ensure();
+    const p = P(), r = Gear.ranged(), s = Gear.shield(), opts = [];
+    const ammo = Object.keys(Gear.AMMO).filter(k => p.ammo[k] > 0).map(k => `${Gear.AMMO[k].name} ×${p.ammo[k]}`).join(', ') || 'none';
+    let html = `<div class="sect">In use</div><div class="job"><b>${Gear.melee().name}</b> <span class="dim">${Gear.describe(p.melee)}</span></div>`;
+    if (r) html += `<div class="job"><b>${r.name}</b> <span class="dim">${Gear.describe(p.ranged)}</span></div>`;
+    if (s) html += `<div class="job"><b>${s.name}</b> <span class="dim">${Gear.describe(p.shield)}</span></div>`;
+    html += `<div class="sect">Ammunition</div><div class="dim">${ammo}</div><div class="dim" style="margin-top:6px">Honed +${Gear.hone() * 2} damage. Keys: 1 weapon · 2 shield · 3 bow (again or R to swap ammo) · I this pack</div>`;
+    for (const id of p.owned) {
+      const cat = Gear.MELEE[id] ? 'melee' : Gear.RANGED[id] ? 'ranged' : 'shield', it = LISTS[cat][id];
+      if (cat === 'melee' && p.melee === id) continue;
+      if (cat === 'ranged' && p.ranged === id) continue;
+      if (cat === 'shield' && p.shield === id) continue;
+      opts.push([`Take up ${it.name}<br><span class="dim">${Gear.describe(id)}</span>`, () => { equip(cat, id); pack(); }]);
+    }
+    opts.push(['Close', () => close()]);
+    show({ name: 'Your pack' }, html, opts);
+  }
   const talk = {
     smith(t, msg) {
-      const lv = P().weapon, cost = SMITH_COST[lv];
-      const opts = [];
-      if (cost != null) opts.push([`Hone my blade to +${(lv + 1) * 2} damage (${cost} gold)`, () => { if (pay(cost)) { P().weapon++; talk.smith(t, `<i>Clang. Clang. Hiss.</i> There. That edge will bite deeper now.`); } else talk.smith(t, `That's ${cost} gold, friend. Come back with a heavier purse.`); }, P().gold < cost]);
+      const lv = P().weapon, cost = Gear.HONE_COST[lv];
+      const opts = [['Show me your weapons', () => shop(t, 'melee')]];
+      if (cost != null) opts.push([`Hone all my weapons to +${(lv + 1) * 2} damage (${cost} gold)`, () => { if (pay(cost)) { P().weapon++; talk.smith(t, `<i>Clang. Clang. Hiss.</i> There. Every edge you carry will bite deeper now.`); } else talk.smith(t, `That's ${cost} gold, friend. Come back with a heavier purse.`); }, P().gold < cost]);
       opts.push(['What can you tell me about the crypt?', () => talk.smith(t, `Mossgate was a tomb for the old lords. The deeper levels are colder, and the dead down there hit harder. Bring a sharp blade.`)]);
       opts.push(bye);
-      show(t, msg || (cost == null ? `Your blade is as keen as steel gets. I've nothing more to teach that sword.` : `Torvald wipes soot from his brow. "Your sword is ${lv ? 'at +' + lv * 2 : 'plain iron'}. I can put a proper edge on it."`), opts);
+      show(t, msg || `Torvald wipes soot from his brow. "Swords, axes, maces, polearms. If it cuts or crushes, I've forged it." <span class="dim">Your weapons are honed ${lv ? 'to +' + lv * 2 : 'not at all'}.</span>`, opts);
+    },
+    bowyer(t, msg) {
+      show(t, msg || `Wren is waxing a bowstring. "Why walk up to a monster when you can shoot it from across the room?"`, [
+        ['Show me your bows', () => shop(t, 'ranged')],
+        ['Arrows and bolts', () => shop(t, 'ammo')],
+        ['How do I shoot?', () => talk.bowyer(t, `Press 3 to take up your bow, then click to draw and loose. Press 3 again or R to swap arrow types. A crossbow fires the moment you click, but winding it again takes a while. <span class="dim">On a phone: the BOW button, then SHOOT.</span>`)],
+        bye,
+      ]);
     },
     armourer(t, msg) {
       const lv = P().armour, cost = ARMOUR_COST[lv];
       const opts = [];
+      opts.push(['Show me your shields', () => shop(t, 'shield')]);
       if (cost != null) opts.push([`Fit stronger armour, +8 max health (${cost} gold)`, () => { if (pay(cost)) { P().armour++; P().maxHp += 8; P().hp += 8; talk.armourer(t, `Buckled and riveted. You'll take a blow better now. (Max health ${P().maxHp})`); } else talk.armourer(t, `${cost} gold for good mail. I don't give it away.`); }, P().gold < cost]);
       opts.push(bye);
       show(t, msg || (cost == null ? `You're wearing my finest work already.` : `"Bone Rattlers swing rusty blades, but rust still cuts. Let me armour you up." Max health now ${P().maxHp}.`), opts);
@@ -183,5 +248,5 @@ const Town = (() => {
     },
   };
   function interact(t) { Sfx.unlock(); (talk[t.id] || talk[t.kind] || (() => {}))(t); }
-  return { build, interact, close, get talking() { return talking; } };
+  return { build, interact, close, pack, get talking() { return talking; } };
 })();

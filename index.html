@@ -43,6 +43,7 @@
   #dlg .job { font-size: 14px; padding: 3px 0 3px 8px; border-left: 2px solid #5a4630; margin: 3px 0; }
   #dlg .job.ok { border-left-color: #7ae08a; }
   #dOpts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px; margin-top: 10px; }
+  #dOpts button.m .dim { font-weight: normal; font-size: 12px; }
   #dOpts button.m { text-align: left; padding: 9px 10px; font: bold 14px Georgia, serif; color: #f0dca0; background: #2a2016; border: 1px solid #8a6c38; border-radius: 4px; cursor: pointer; }
   #dOpts button.m:hover:not(:disabled) { background: #3a2c1c; }
   #dOpts button.m:disabled { opacity: 0.45; cursor: default; }
@@ -56,6 +57,7 @@
 <div id="pause"><div class="box">
   <h2>PAUSED</h2><div class="where" id="pWhere"></div>
   <button class="m" id="pResume">Resume</button>
+  <button class="m" id="pGear">Equipment</button>
   <button class="m" id="pSound">Sound: on</button>
   <button class="m" id="pUpdate">Check for update</button>
   <div class="msg" id="pMsg"></div>
@@ -65,14 +67,15 @@
   <div class="top"><canvas id="dPic" width="64" height="64"></canvas><div><div id="dName"></div><div id="dText"></div></div></div>
   <div id="dOpts"></div><div id="dGold"></div>
 </div></div>
-<script src="js/util.js?v=17"></script>
-<script src="js/sfx.js?v=17"></script>
-<script src="js/art.js?v=17"></script>
-<script src="js/overworld.js?v=17"></script>
-<script src="js/viewmodel.js?v=17"></script>
-<script src="js/dungeon.js?v=17"></script>
-<script src="js/town.js?v=17"></script>
-<script src="js/main.js?v=17"></script>
+<script src="js/util.js?v=18"></script>
+<script src="js/sfx.js?v=18"></script>
+<script src="js/gear.js?v=18"></script>
+<script src="js/art.js?v=18"></script>
+<script src="js/overworld.js?v=18"></script>
+<script src="js/viewmodel.js?v=18"></script>
+<script src="js/dungeon.js?v=18"></script>
+<script src="js/town.js?v=18"></script>
+<script src="js/main.js?v=18"></script>
 <script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

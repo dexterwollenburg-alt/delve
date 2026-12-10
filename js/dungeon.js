@@ -70,7 +70,8 @@ const Dungeon = (() => {
   let flow = null, flowTile = -1;
   const P = { x: 2, y: 2, z: 0, ez: 0.5, a: 0, bob: 0, moving: false, hurt: 0, shake: 0, stepT: 0 };
   const SW_DUR = 0.6, SW_HIT = 0.255;   // hit lands as the blade crosses the centre
-  const sw = { t: -1, dir: 1, queued: false };
+  const sw = { t: -1, dir: 1, queued: false, dur: 0.6 };
+  const rb = { phase: 'idle', t: 0, loaded: true, nag: 0 };   // bow / crossbow state
   let time = 0, horizon = H / 2, lookType = 0, lookDist = 99;
 
   // ---------- Generation ----------
@@ -359,23 +360,27 @@ const Dungeon = (() => {
   }
 
   // ---------- Combat ----------
-  function startSwing() { sw.t = 0; Sfx.swing(); }
+  function startSwing() { const W = Gear.melee(); sw.t = 0; sw.dur = SW_DUR * W.speed; if (W.style === 'thrust') sw.dir = -1; Sfx.swing(); }
+  function damage(e, n, color, quiet) {
+    e.hp -= n; e.hurt = 0.18; e.showHp = 3;
+    floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9 + (e.d.fly || 0), text: String(n), color: color || '#ffe08a', t: 0 });
+    if (e.state === 'idle') { e.state = 'chase'; e.t = 0; }
+    if (e.hp <= 0) kill(e); else if (!quiet) Sfx.hit();
+  }
   function doHit() {
-    const dX = Math.cos(P.a), dY = Math.sin(P.a);
+    const dX = Math.cos(P.a), dY = Math.sin(P.a), W = Gear.melee();
     let any = false;
     for (const e of enemies) {
       if (e.state === 'dead') continue;
       const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy);
-      if (d > 1.35 + e.r || Math.abs(e.z - P.z) > 0.8 + (e.boss ? 0.4 : 0)) continue;
+      if (d > W.reach + e.r || Math.abs(e.z - P.z) > 0.8 + (e.boss ? 0.4 : 0)) continue;
       if (d > 0.45 && (dx * dX + dy * dY) / d < 0.7) continue;
       if (!hasLOS(P.x, P.y, e.x, e.y)) continue;
-      const dmg = 4 + ((Math.random() * 4) | 0) + Game.weaponBonus();
-      e.hp -= dmg; e.hurt = 0.18; e.showHp = 3; any = true;
-      floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9 + (e.d.fly || 0), text: String(dmg), color: '#ffe08a', t: 0 });
-      if (!e.boss) tryMove(e, e.x + dx / d * 0.35, e.y + dy / d * 0.35, e.r);
-      if (e.state === 'idle') { e.state = 'chase'; e.t = 0; }
-      if (e.state === 'windup' && Math.random() < e.d.stagger) { e.state = 'recover'; e.t = 0; }
-      if (e.hp <= 0) kill(e);
+      const dmg = randInt(Math.random, W.dmg[0], W.dmg[1]) + Gear.hone() * 2, kb = 0.35 + (W.stagger || 0) * 0.3;
+      any = true;
+      if (!e.boss) tryMove(e, e.x + dx / d * kb, e.y + dy / d * kb, e.r);
+      if (e.state === 'windup' && Math.random() < e.d.stagger + (W.stagger || 0) * (e.boss ? 0.25 : 1)) { e.state = 'recover'; e.t = 0; }
+      damage(e, dmg, '#ffe08a', true);
     }
     if (any) { Sfx.hit(); P.shake = Math.max(P.shake, 0.06); }
   }
@@ -391,7 +396,8 @@ const Dungeon = (() => {
   }
   function hurtPlayer(n) {
     const pl = Game.player;
-    if (pl.shieldOn && eq.shield > 0.9) n = Math.max(1, Math.round(n * 0.75));   // the shield takes some of the blow
+    const s = Gear.shield();
+    if (s && shieldUp()) n = Math.max(1, Math.round(n * (1 - s.block)));   // the shield takes some of the blow
     pl.hp = Math.max(0, pl.hp - n);
     P.hurt = 0.5; P.shake = 0.3; Sfx.hurt();
     if (pl.hp <= 0) Game.playerDied();
@@ -416,13 +422,55 @@ const Dungeon = (() => {
     }
     Sfx.swing();
   }
+  // loose an arrow or bolt straight ahead; it rises or dips to meet a foe near the crosshair
+  function loose(r, am) {
+    const a = Gear.AMMO[am], pl = Game.player, dX = Math.cos(P.a), dY = Math.sin(P.a), z = P.ez - 0.08;
+    pl.ammo[am]--;
+    let vz = 0, best = 0.16;
+    for (const e of enemies) {
+      if (e.state === 'dead') continue;
+      const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy);
+      if (d < 0.3 || d > 22) continue;
+      const off = Math.abs(Math.atan2(dX * dy - dY * dx, dX * dx + dY * dy));
+      if (off < best && hasLOS(P.x, P.y, e.x, e.y)) { best = off; vz = (e.z + (e.d.fly || 0) + e.d.h * 0.55 - z) / (d / r.speed); }
+    }
+    bolts.push({ x: P.x + dX * 0.25, y: P.y + dY * 0.25, z, vx: dX * r.speed, vy: dY * r.speed, vz, mine: true, hit: [],
+      dmg: randInt(Math.random, r.dmg[0], r.dmg[1]) + a.dmg + Gear.hone(), kind: a.kind || 'arrow', ammo: a, t: 0 });
+    Sfx.swing(); P.shake = Math.max(P.shake, r.ammo === 'bolt' ? 0.08 : 0.03);
+    if (!(pl.ammo[am] > 0)) { const n = Gear.ammoSel(); Game.toast(n && pl.ammo[n] > 0 ? `Out of ${a.name}. Switching to ${Gear.AMMO[n].name}` : `That was your last ${r.ammo}`); }
+  }
+  function updateRanged(dt, armed) {
+    const r = Gear.ranged(), pl = Game.player, am = Gear.ammoSel(), have = am && pl.ammo[am] > 0;
+    rb.t += dt; rb.nag -= dt;
+    const empty = () => { if (rb.nag <= 0) { rb.nag = 2; Game.toast(`No ${r.ammo}s left. Wren the bowyer in Brackenford sells them.`); } };
+    if (r.ammo === 'bolt') {
+      if (rb.phase === 'reload' && rb.t >= r.draw) { rb.phase = 'idle'; rb.loaded = true; Sfx.step(); }
+      if (input.attack && armed && rb.phase === 'idle') { if (have && rb.loaded) { loose(r, am); rb.loaded = false; rb.phase = 'reload'; rb.t = 0; } else if (!have) empty(); }
+    } else {
+      if (rb.phase === 'idle' && input.attack && armed) { if (have) { rb.phase = 'draw'; rb.t = 0; Sfx.step(); } else empty(); }
+      if (rb.phase === 'draw' && rb.t >= r.draw) { loose(r, am); rb.phase = 'after'; rb.t = 0; }
+      if (rb.phase === 'after' && rb.t >= 0.3) rb.phase = 'idle';
+    }
+  }
   function updateBolts(dt) {
     for (const b of bolts) {
       b.t += dt;
       for (let k = 0; k < 3; k++) {
         b.x += b.vx * dt / 3; b.y += b.vy * dt / 3; b.z += b.vz * dt / 3;
         if (solidTile(b.x, b.y) || floorAt(b.x, b.y) > b.z || ceilAt(b.x, b.y) < b.z) { b.dead = true; break; }
-        if (Math.hypot(b.x - P.x, b.y - P.y) < 0.38 && b.z > P.z - 0.1 && b.z < P.z + 1) { hurtPlayer(b.dmg); b.dead = true; break; }
+        if (b.mine) {
+          for (const e of enemies) {
+            if (e.state === 'dead' || b.hit.includes(e)) continue;
+            const fz = e.z + (e.d.fly || 0);
+            if (Math.hypot(e.x - b.x, e.y - b.y) < e.r + 0.14 && b.z > fz - 0.08 && b.z < fz + e.d.h + 0.05) {
+              b.hit.push(e);
+              if (b.ammo.burn) e.burn = 3; if (b.ammo.chill) e.chill = 3.5;
+              damage(e, b.dmg, b.ammo.burn ? '#ffb060' : b.ammo.chill ? '#a8ecff' : '#ffe08a');
+              if (!b.ammo.pierce) { b.dead = true; break; }
+            }
+          }
+          if (b.dead) break;
+        } else if (Math.hypot(b.x - P.x, b.y - P.y) < 0.38 && b.z > P.z - 0.1 && b.z < P.z + 1) { hurtPlayer(b.dmg); b.dead = true; break; }
       }
       if (b.t > 4) b.dead = true;
     }
@@ -443,7 +491,7 @@ const Dungeon = (() => {
       tx = bx + 0.5 - e.x; ty = by + 0.5 - e.y;
       const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
     }
-    const sp = e.d.speed * dt;
+    const sp = e.d.speed * dt * (e.chill > 0 ? 0.45 : 1);
     tryMove(e, e.x + tx * sp, e.y + ty * sp, e.r);
     e.anim += dt * e.d.speed * 2.4;
   }
@@ -454,6 +502,8 @@ const Dungeon = (() => {
       e.hurt = Math.max(0, e.hurt - dt); e.showHp = Math.max(0, e.showHp - dt); e.t += dt;
       const d = Math.hypot(P.x - e.x, P.y - e.y), reachE = e.d.reach + e.r - 0.25, rg = e.d.ranged;
       e.cool -= dt;
+      if (e.burn > 0) { e.burn -= dt; e.burnT = (e.burnT || 0) + dt; if (e.burnT >= 0.5) { e.burnT = 0; damage(e, 1 + ((level / 6) | 0), '#ff9a40', true); if (e.state === 'dead') continue; } }
+      if (e.chill > 0) e.chill -= dt;
       if (e.d.summon && e.sumI < 2 && e.hp / e.maxHp < [0.66, 0.33][e.sumI]) { e.sumI++; summon(e); }
       switch (e.state) {
         case 'idle':
@@ -470,7 +520,7 @@ const Dungeon = (() => {
           if (e.t >= e.d.windup) {
             e.state = 'strike'; e.t = 0;
             if (e.shoot) { e.cool = rg.cool; shoot(e, rg); }
-            else if (d <= reachE + 0.45 && Math.abs(e.z - P.z) < 0.8 + (e.boss ? 0.4 : 0) && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.dm));
+            else if (d <= reachE + 0.45 && Math.abs(e.z - P.z) < 0.8 + (e.boss ? 0.4 : 0) && hasLOS(e.x, e.y, P.x, P.y)) { hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.dm)); const s = Gear.shield(); if (s && s.thorns && shieldUp() && e.state !== 'dead') damage(e, s.thorns, '#c4ccd6'); }
           }
           break;
         case 'strike': if (e.t >= e.d.strike) { e.state = 'recover'; e.t = 0; } break;
@@ -494,7 +544,7 @@ const Dungeon = (() => {
   // ---------- Update ----------
   function start(n) {
     mode = 'dungeon'; things = []; lookThing = null;
-    generate(n); sw.t = -1; sw.queued = false; eq.sword = Game.player.swordOn ? 1 : 0; eq.shield = Game.player.shieldOn ? 1 : 0; P.hurt = 0; P.shake = 0; time = 0;
+    Gear.ensure(); generate(n); sw.t = -1; sw.queued = false; rb.phase = 'idle'; rb.loaded = true; eq.sword = Game.player.swordOn ? 1 : 0; eq.shield = shieldWanted() ? 1 : 0; P.hurt = 0; P.shake = 0; time = 0;
     Quests.onDepth(n);
   }
   function startTown(at) {
@@ -544,7 +594,7 @@ const Dungeon = (() => {
     const ml = Math.hypot(mx, my);
     P.moving = ml > 0;
     if (ml > 0) {
-      const sp = 3.0 * dt * Math.min(1, ml) / ml;
+      const sh = Gear.shield(), sp = 3.0 * dt * Math.min(1, ml) / ml * (mode !== 'town' && sh && sh.slow && shieldUp() ? 1 - sh.slow : 1);
       const nx = P.x + mx * sp, ny = P.y + my * sp;
       const blocked = (x, y) => enemies.some(e => e.state !== 'dead' && Math.hypot(e.x - x, e.y - y) < 0.5) || things.some(t => t.r && Math.hypot(t.x - x, t.y - y) < t.r + 0.22);
       if (!blocked(nx, P.y)) tryMove(P, nx, P.y, 0.22);
@@ -562,12 +612,15 @@ const Dungeon = (() => {
     // sword (only while drawn)
     updateEquip(dt);
     const armed = Game.player.swordOn && eq.sword > 0.95;
-    if (input.attack && !armed && eq.nag <= 0) { eq.nag = 2; Game.toast(Game.touch.on ? 'Tap SWORD to draw your blade' : 'Press 1 to draw your sword'); }
-    if (input.attack && armed) { if (sw.t < 0) startSwing(); else if (sw.t > SW_DUR * 0.4) sw.queued = true; }
-    if (sw.t >= 0) {
-      const prev = sw.t; sw.t += dt;
-      if (prev < SW_HIT && sw.t >= SW_HIT) doHit();
-      if (sw.t >= SW_DUR) { sw.t = -1; sw.dir *= -1; if (sw.queued) { sw.queued = false; startSwing(); } }
+    if (input.attack && !armed && eq.nag <= 0) { eq.nag = 2; Game.toast(Game.touch.on ? 'Tap the weapon button to draw it' : 'Press 1 to draw your weapon, 3 for your bow'); }
+    if (Game.player.hand === 'ranged' && Gear.ranged()) updateRanged(dt, armed);
+    else {
+      if (input.attack && armed) { if (sw.t < 0) startSwing(); else if (sw.t > sw.dur * 0.4) sw.queued = true; }
+      if (sw.t >= 0) {
+        const prev = sw.t, hitAt = SW_HIT / SW_DUR * sw.dur; sw.t += dt;
+        if (prev < hitAt && sw.t >= hitAt) doHit();
+        if (sw.t >= sw.dur) { sw.t = -1; sw.dir *= -1; if (sw.queued) { sw.queued = false; startSwing(); } }
+      }
     }
     // doors
     if (input.pressed.KeyE && canUse()) {
@@ -797,7 +850,8 @@ const Dungeon = (() => {
     // sprites
     const list = [];
     for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0, flash: e.hurt > 0.06, ref: e });
-    for (const b of bolts) list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h: 0.3, z: 0, az: b.z - 0.15, bright: true });
+    for (const b of bolts) { const h = b.mine ? 0.16 : 0.3; list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h, z: 0, az: b.z - h / 2, bright: true }); }
+    for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * 0.06, y: e.y - dirY * 0.06, f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt });
@@ -894,7 +948,7 @@ const Dungeon = (() => {
     return { p, d };
   }
   function swordFrame() {
-    const K = sw.t >= 0 ? ATTACKS[sw.dir] : null, u = K ? clamp(sw.t / SW_DUR, 0, 1) : 0;
+    const K = sw.t >= 0 ? ATTACKS[sw.dir] : null, u = K ? clamp(sw.t / sw.dur, 0, 1) : 0;
     const P0 = K ? sample(K, u) : GUARD;
     // edge: at rest the flat faces you; while moving, the edge turns into the motion
     let e = [1, 0, 0.25];
@@ -922,21 +976,58 @@ const Dungeon = (() => {
   }
   // equip: 1 = sword, 2 = shield. vis slides each one up into view / down out of it.
   const eq = { sword: 1, shield: 1, nag: 0 };
+  const shieldWanted = () => Game.player.shieldOn && !!Gear.shield() && !Gear.bothHands();
+  const shieldUp = () => shieldWanted() && eq.shield > 0.9;
+  const ammoLine = () => { const k = Gear.ammoSel(); return k ? `${Gear.AMMO[k].name} ×${Game.player.ammo[k] || 0}` : ''; };
   function updateEquip(dt) {
     const pl = Game.player;
-    if (input.pressed.Digit1) { pl.swordOn = !pl.swordOn; if (!pl.swordOn) { sw.t = -1; sw.queued = false; } Sfx.step(); Game.toast(pl.swordOn ? 'Sword drawn' : 'Sword sheathed'); }
-    if (input.pressed.Digit2) { pl.shieldOn = !pl.shieldOn; Sfx.step(); Game.toast(pl.shieldOn ? 'Shield raised (blocks 25% of damage)' : 'Shield slung on your back'); }
+    if (input.pressed.Digit1) {
+      const n = Gear.melee().name;
+      if (pl.hand !== 'melee') { pl.hand = 'melee'; pl.swordOn = true; eq.sword = 0; Game.toast(`${n} drawn`); }
+      else { pl.swordOn = !pl.swordOn; Game.toast(pl.swordOn ? `${n} drawn` : `${n} put away`); }
+      sw.t = -1; sw.queued = false; Sfx.step();
+    }
+    if (input.pressed.Digit3 || input.pressed.KeyR) {
+      const r = Gear.ranged();
+      if (!r) Game.toast('You have no bow. Wren the bowyer in Brackenford sells them.');
+      else if (pl.hand !== 'ranged') { pl.hand = 'ranged'; pl.swordOn = true; eq.sword = 0; sw.t = -1; rb.phase = 'idle'; rb.t = 0; Sfx.step(); Game.toast(`${r.name} ready · ${ammoLine() || 'no ' + r.ammo + 's'}`); }
+      else { const k = Gear.cycleAmmo(); Sfx.step(); Game.toast(k ? ammoLine() : `No ${r.ammo}s left`); }
+    }
+    if (input.pressed.Digit2) {
+      const s = Gear.shield();
+      if (!s) Game.toast('You carry no shield. Brannoc the armourer sells them.');
+      else if (Gear.bothHands()) Game.toast(`Your ${(pl.hand === 'ranged' ? Gear.ranged() : Gear.melee()).name} needs both hands`);
+      else { pl.shieldOn = !pl.shieldOn; Sfx.step(); Game.toast(pl.shieldOn ? `${s.name} raised (blocks ${Math.round(s.block * 100)}% of damage)` : `${s.name} slung on your back`); }
+    }
     eq.sword = clamp(eq.sword + (pl.swordOn ? 1 : -1) * dt * 4, 0, 1);
-    eq.shield = clamp(eq.shield + (pl.shieldOn ? 1 : -1) * dt * 4, 0, 1);
+    eq.shield = clamp(eq.shield + (shieldWanted() ? 1 : -1) * dt * 4, 0, 1);
     eq.nag = Math.max(0, eq.nag - dt);
   }
   function drawArms(g, flick) {
     const walk = P.moving ? Math.sin(P.bob) : 0, bobX = walk * 0.018, bobY = -Math.abs(walk) * 0.025;
-    const fr = swordFrame(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
+    const fr = swordFrame(), u = sw.t >= 0 ? sw.t / sw.dur : 0, pl = Game.player, shd = Gear.shield();
     const brace = sw.t >= 0 ? Math.sin(Math.PI * clamp(u * 1.4, 0, 1)) : 0;    // shield dips and tucks a little while you strike (moves only - turning it made the planks flicker)
     const hs = 1 - eq.sword, hd = 1 - eq.shield, list = [];
     // the back of the shield faces you (planks, straps, grip); its painted face points out at the foe
-    if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - brace * 0.03 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.035 - hd * 0.45 + bobY, z: 0.72 - brace * 0.03, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45, roll: 0.12, s: 0.72 }]);
+    if (eq.shield > 0.01 && shd) list.push(['shield', { x: (pl.shield === 'tower' ? -0.06 : 0) - 0.41 - brace * 0.03 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.035 - hd * 0.45 + bobY, z: 0.72 - brace * 0.03, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45, roll: 0.12, s: 0.72 }, Viewmodel.shield(pl.shield, shd.model)]);
+    if (pl.hand === 'ranged' && Gear.ranged()) {
+      const r = Gear.ranged(), am = Gear.ammoSel(), a = am && Gear.AMMO[am], have = a && pl.ammo[am] > 0;
+      if (r.ammo === 'arrow') {
+        const draw = rb.phase === 'draw' ? smooth(clamp(rb.t / r.draw, 0, 1)) : 0, snap = rb.phase === 'after' ? 1 - rb.t / 0.3 : 0;
+        const B = Viewmodel.bow(r.model, draw, have && rb.phase !== 'after', a);
+        list.push(['bow', { x: -0.2 + bobX + draw * 0.04, y: -0.05 + bobY - hs * 0.6, z: 0.85 + snap * 0.03, pitch: 0, yaw: 0.16 - draw * 0.04, roll: 0.3 - draw * 0.1, s: 0.42,
+          hand: [0, 0, 0], shoulder: [-0.62, -0.32, 0.38], hand2: B.nock, shoulder2: [0.36, -0.42, 0.3], short2: 0.13 }, B.parts]);
+      } else {
+        const load = rb.loaded ? 1 : rb.phase === 'reload' ? smooth(clamp(rb.t / r.draw, 0, 1)) : 0;
+        const kick = rb.phase === 'reload' ? Math.max(0, 1 - rb.t / 0.2) : 0, dip = rb.phase === 'reload' ? Math.sin(Math.PI * clamp((rb.t - 0.15) / (r.draw - 0.15), 0, 1)) : 0;
+        const X = Viewmodel.xbow(r.model, load, rb.loaded && have, a);
+        list.push(['xbow', { x: 0.09 + bobX, y: -0.13 + bobY - hs * 0.6 - dip * 0.14, z: 0.45 - kick * 0.06, pitch: -kick * 0.22 + dip * 0.45, yaw: -0.03, roll: dip * 0.3, s: 0.62,
+          hand: [0, -0.05, -0.08], shoulder: [0.32, -0.64, 0.06], hand2: [0, -0.03, 0.18], shoulder2: [-0.3, -0.66, 0.12] }, X.parts]);
+      }
+      const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
+      Viewmodel.draw(g, W, H, list, tint);
+      return;
+    }
     // in the thrust the forearm lies flat behind the fist (wrist on top), running back to the lower-right corner
     const over = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
     const hx = fr.p[0] + bobX, hy = fr.p[1] + bobY - hs * 0.5, hz = fr.p[2];
@@ -944,7 +1035,8 @@ const Dungeon = (() => {
     const arc = sw.t >= 0 && sw.dir === 1 ? smooth(clamp((u - 0.1) / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.66) / 0.3, 0, 1))) : 0;
     const base = [0, 1, 2].map(k => lerp([SHOULDER[0] + bobX, SHOULDER[1] + bobY - hs * 0.5, SHOULDER[2]][k], [SS[0] + bobX, SS[1] + bobY, SS[2]][k], arc));
     const sh = [lerp(base[0], hx + 0.25, over), lerp(base[1], hy + 0.05, over), lerp(base[2], hz - 0.45, over)];
-    if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: hx, y: hy, z: hz, shoulder: sh }]);
+    const wpn = Gear.melee();
+    if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: hx, y: hy, z: hz, shoulder: sh, hand2: wpn.two ? [0, -0.28, 0] : null, shoulder2: wpn.two ? [-0.3 + bobX, -0.66 + bobY, 0.1] : null }, Viewmodel.weapon(pl.melee, wpn.model)]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
     if (list.length) Viewmodel.draw(g, W, H, list, tint);
   }
@@ -984,6 +1076,15 @@ const Dungeon = (() => {
 
     // crosshair
     ctx.fillStyle = 'rgba(255,240,200,0.6)'; ctx.fillRect(cw / 2 - 1, ch / 2 - 1, 3, 3);
+    if (mode === 'dungeon' && Game.player.hand === 'ranged' && Gear.ranged()) {
+      const r = Gear.ranged(), k = Gear.ammoSel(), n = k ? Game.player.ammo[k] || 0 : 0;
+      ctx.fillRect(cw / 2 - 9, ch / 2, 5, 1); ctx.fillRect(cw / 2 + 5, ch / 2, 5, 1);
+      const txt = `${r.name} · ${k ? Gear.AMMO[k].short : ''} ${r.ammo}s ×${n}`;
+      ctx.font = 'bold 13px Georgia, serif'; ctx.textAlign = 'center';
+      const tw = ctx.measureText(txt).width + 24, y = ch - (Game.touch.on ? 26 : 84);
+      Game.drawPanel(ctx, cw / 2 - tw / 2, y - 17, tw, 25);
+      ctx.fillStyle = n ? '#f0dca0' : '#e06a50'; ctx.fillText(txt, cw / 2, y); ctx.textAlign = 'left';
+    }
 
     // hurt vignette
     if (P.hurt > 0) {
@@ -1050,5 +1151,5 @@ const Dungeon = (() => {
     return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, _P: P, _sw: sw, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();

@@ -6,7 +6,7 @@ let cw = 0, ch = 0;
 
 const Game = {
   canvas, input,
-  player: { hp: 30, maxHp: 30, gold: 0, weapon: 0, armour: 0, potions: 1, swordOn: true, shieldOn: true },
+  player: { hp: 30, maxHp: 30, gold: 0, weapon: 0, armour: 0, potions: 1, swordOn: true, shieldOn: true, hand: 'melee', melee: 'arming', ranged: null, shield: 'heater', owned: ['arming', 'heater'], ammo: {}, ammoSel: null },
   POTION_MAX: 5, POTION_HEAL: 15,
   scene: 'overworld',
   trans: null,
@@ -68,7 +68,7 @@ const Game = {
       const d = JSON.parse(localStorage.getItem('delve.save') || 'null');
       if (!d) return;
       Object.assign(this.player, d.player || {});
-      Quests.load(d.quests); Quests.fill();
+      Quests.load(d.quests); Quests.fill(); Gear.ensure();
     } catch (e) { /* ignore a broken save */ }
   },
 
@@ -162,6 +162,7 @@ function touchButtons() {
     potion: town ? null : { x: cw - r * 0.55 - 22, y: ch - r * 2 - 82, r: r * 0.55 },
     sword: town ? null : { x: cw - r * 1.75 - 32, y: ch - r * 2 - 82, r: r * 0.55 },
     shield: town ? null : { x: cw - r * 2.95 - 42, y: ch - r * 2 - 82, r: r * 0.55 },
+    bow: town || !Game.player.ranged ? null : { x: cw - r * 4.15 - 52, y: ch - r * 2 - 82, r: r * 0.55 },
   };
 }
 const inCircle = (t, b) => Math.hypot(t.clientX - b.x, t.clientY - b.y) < b.r * 1.15;
@@ -174,6 +175,7 @@ canvas.addEventListener('touchstart', e => {
     if (b.potion && inCircle(t, b.potion)) { input.pressed.KeyQ = true; continue; }
     if (b.sword && inCircle(t, b.sword)) { input.pressed.Digit1 = true; continue; }
     if (b.shield && inCircle(t, b.shield)) { input.pressed.Digit2 = true; continue; }
+    if (b.bow && inCircle(t, b.bow)) { input.pressed.Digit3 = true; continue; }
     if (Dungeon.canUse() && inCircle(t, b.use)) { input.pressed.KeyE = true; continue; }
     if (t.clientX < cw * 0.45 && !touch.stick) touch.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
     else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX };
@@ -234,9 +236,11 @@ function drawTouchControls() {
     ctx.fillStyle = '#f0dca0'; ctx.font = `bold ${Math.round(c.r * 0.34)}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(label, c.x, c.y);
   };
-  if (b.attack) btn(b.attack, 'SWING', touch.attackHeld != null);
+  const rng = Game.player.hand === 'ranged' && Game.player.ranged;
+  if (b.attack) btn(b.attack, rng ? 'SHOOT' : 'SWING', touch.attackHeld != null);
   if (b.potion) btn(b.potion, 'POTION ' + Game.player.potions, false);
-  if (b.sword) btn(b.sword, 'SWORD', Game.player.swordOn);
+  if (b.sword) btn(b.sword, Gear.melee().name.split(' ').pop().toUpperCase().slice(0, 7), Game.player.swordOn && !rng);
+  if (b.bow) btn(b.bow, rng ? 'AMMO' : 'BOW', rng);
   if (b.shield) btn(b.shield, 'SHIELD', Game.player.shieldOn);
   if (Dungeon.canUse()) btn(b.use, Game.scene === 'town' ? (Dungeon.look ? 'TALK' : 'LEAVE') : 'USE', false);
   ctx.restore();
@@ -271,6 +275,8 @@ function resumeGame() {
 }
 $('pauseBtn').addEventListener('click', e => { e.stopPropagation(); Sfx.unlock(); Game.paused ? resumeGame() : pauseGame(); });
 $('pResume').addEventListener('click', resumeGame);
+$('pGear').addEventListener('click', () => { resumeGame(); Town.pack(); });
+window.addEventListener('keydown', e => { if (e.code === 'KeyI' && firstPerson() && !Game.dialog && !Game.paused && !Game.trans) Town.pack(); });
 function soundLabel() { $('pSound').textContent = 'Sound: ' + (Sfx.muted ? 'off' : 'on'); }
 $('pSound').addEventListener('click', () => { Sfx.muted = !Sfx.muted; localStorage.setItem('delve.muted', Sfx.muted ? '1' : '0'); soundLabel(); });
 soundLabel();

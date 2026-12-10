@@ -313,6 +313,11 @@ const Art = (() => {
     return p.frame();
   }
 
+  function arrowTail(k) {   // an arrow seen from behind: fletching cross round the nock
+    const p = new Painter(16, 16);
+    p.rect(7, 3 + k, 2, 10 - k * 2, '#e8e0c8'); p.rect(3 + k, 7, 10 - k * 2, 2, '#c03a2a'); p.rect(7, 7, 2, 2, '#5a3e24');
+    return p.frame();
+  }
   function brazier(k) {
     const p = new Painter(24, 32), IR = '#3a3632', IRL = '#5d5852';
     p.line(8, 31, 11, 20, IR, 2); p.line(16, 31, 13, 20, IR, 2); p.rect(11, 18, 2, 6, IR);
@@ -614,6 +619,7 @@ const Art = (() => {
     if (o.prop === 'spear') { p.rect(23, 1, 1, 30, '#6a4630'); p.rect(22, 0, 3, 3, '#b8c0c8'); }
     if (o.prop === 'mug') { p.rect(21, hy - 1, 4, 4, '#c8a050'); p.rect(21, hy - 1, 4, 1, '#f4f0e0'); }
     if (o.prop === 'basket') { p.rect(5, 20 + b, 6, 4, '#a07a40'); p.rect(5, 19 + b, 6, 1, '#d8443a'); }
+    if (o.prop === 'bow') { const y = 16 + b; p.line(23, y - 9, 25, y - 4, '#7a5230', 1); p.line(25, y - 4, 25, y + 4, '#7a5230', 1); p.line(25, y + 4, 23, y + 9, '#7a5230', 1); p.line(23, y - 9, 23, y + 9, '#e8e0c8', 1); p.rect(4, 13 + b, 3, 10, '#6a4628'); p.rect(4, 11 + b, 1, 3, '#d8d0b8'); p.rect(6, 11 + b, 1, 3, '#c03a2a'); }
     if (o.prop === 'shield') { p.rect(4, 14 + b, 6, 8, '#b02828'); p.rect(6, 14 + b, 2, 8, '#e8c050'); }
     return p.frame();
   }
@@ -624,6 +630,7 @@ const Art = (() => {
     innkeep:   { skin: '#eac0a0', skinD: '#caa080', top: '#a84a3a', topD: '#843628', robe: true, apron: '#ece4d0', hair: '#c87a30', long: true, prop: 'mug' },
     guard:     { skin: '#d8a67c', skinD: '#b8865e', top: '#2c4a80', topD: '#20386a', legs: '#3c3028', helm: '#9aa2ac', helmD: '#646c76', prop: 'spear', belt: '#e8c050' },
     farmer:    { skin: '#e0b088', skinD: '#c09068', top: '#5c7a3a', topD: '#465e2c', legs: '#5a4a38', hair: '#7a5a30', cap: '#a8905a', capD: '#887040', prop: 'basket' },
+    bowyer:    { skin: '#d8a67c', skinD: '#b8865e', top: '#3e5a2c', topD: '#2e4620', legs: '#4a3a28', hood: '#2e4620', hair: '#a8642a', prop: 'bow', belt: '#7a5230' },
     maid:      { skin: '#f0c8a8', skinD: '#d0a888', top: '#3a6aa0', topD: '#2c5280', robe: true, hair: '#3a2418', long: true, apron: '#e8e0d0' },
   };
   const folk = {};
@@ -758,7 +765,7 @@ const Art = (() => {
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
     brazier: [brazier(0), brazier(1), brazier(2)],
-    gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)] },
+    gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)], arrow: [arrowTail(0), arrowTail(1)] },
     sword: sword(),
     hero,
   };
