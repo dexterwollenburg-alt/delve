@@ -2,13 +2,13 @@
 // First-person dungeon: grid raycaster with billboard sprites, rendered at low res and scaled up.
 const Dungeon = (() => {
   const H = 270, FOV = 0.66, TEXN = 64;
-  let W = 480, buf, bctx, img, px, zbuf;
+  let W = 480, buf, bctx, img, px, zbuf, dbuf;
 
   function resize(aspect) {
     W = Math.max(320, Math.min(640, Math.round(H * aspect)));
     buf = makeCanvas(W, H); bctx = buf.getContext('2d');
     img = bctx.createImageData(W, H); px = new Uint32Array(img.data.buffer);
-    zbuf = new Float32Array(W);
+    zbuf = new Float32Array(W); dbuf = new Float32Array(W * H);
     angOff = new Float32Array(W);
     for (let x = 0; x < W; x++) angOff[x] = Math.atan((2 * x / W - 1) * FOV);
   }
@@ -30,49 +30,49 @@ const Dungeon = (() => {
   let map, MW = 0, MH = 0, explored, rooms, level = 1, rng;
   let enemies = [], props = [], pickups = [], floaters = [];
   let flow = null, flowTile = -1;
-  const P = { x: 2, y: 2, a: 0, bob: 0, moving: false, hurt: 0, shake: 0, stepT: 0 };
+  const P = { x: 2, y: 2, z: 0, ez: 0.5, a: 0, bob: 0, moving: false, hurt: 0, shake: 0, stepT: 0 };
   const SW_DUR = 0.6, SW_HIT = 0.255;   // hit lands as the blade crosses the centre
   const sw = { t: -1, dir: 1, queued: false };
   let time = 0, horizon = H / 2, lookType = 0, lookDist = 99;
 
   // ---------- Generation ----------
+  // Every tile has a floor plane and a ceiling plane (height at the tile centre + slope in x and y), so the
+  // dungeon can have stairs, ramps, sunken pits, raised daises and tall pillared halls - not just flat halls.
+  const STEP = 0.25, CLIMB = 0.3, HEAD = 0.8;   // stair rise; tallest step you can climb; headroom needed
+  let FB, FSX, FSY, CB, CSX, CSY, reach, genTries = 0, genWhy = '';
+  function allocHeights(ceil) {
+    const n = MW * MH;
+    FB = new Float32Array(n); FSX = new Float32Array(n); FSY = new Float32Array(n);
+    CB = new Float32Array(n).fill(ceil); CSX = new Float32Array(n); CSY = new Float32Array(n);
+  }
+  const tileOf = (x, y) => clamp(y | 0, 0, MH - 1) * MW + clamp(x | 0, 0, MW - 1);
+  const floorI = (i, x, y) => FB[i] + FSX[i] * (x - (i % MW) - 0.5) + FSY[i] * (y - ((i / MW) | 0) - 0.5);
+  const ceilI = (i, x, y) => CB[i] + CSX[i] * (x - (i % MW) - 0.5) + CSY[i] * (y - ((i / MW) | 0) - 0.5);
+  const floorAt = (x, y) => floorI(tileOf(x, y), x, y);
+  const ceilAt = (x, y) => ceilI(tileOf(x, y), x, y);
+  // can something walk from tile a into its neighbour b (dx,dy = direction)?
+  function canStep(a, b, dx, dy) {
+    if (map[b] !== 0) return false;
+    const ex = (a % MW) + 0.5 + dx * 0.5, ey = ((a / MW) | 0) + 0.5 + dy * 0.5;
+    const za = floorI(a, ex, ey), zb = floorI(b, ex, ey);
+    if (zb - za > CLIMB) return false;
+    return Math.min(ceilI(a, ex, ey), ceilI(b, ex, ey)) - Math.max(za, zb) >= HEAD;
+  }
+
   function generate(lvl) {
     level = lvl;
     rng = mulberry32((Math.random() * 1e9) | 0);
-    MW = MH = 34 + Math.min(14, lvl * 2);
-    map = new Uint8Array(MW * MH).fill(1);
-    explored = new Uint8Array(MW * MH);
-    rooms = [];
-    const want = 6 + Math.min(6, lvl);
-    for (let t = 0; t < 600 && rooms.length < want; t++) {
-      const w = randInt(rng, 3, 7), h = randInt(rng, 3, 7);
-      const x = randInt(rng, 1, MW - w - 2), y = randInt(rng, 1, MH - h - 2);
-      if (rooms.some(r => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y)) continue;
-      rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1) });
-    }
-    for (const r of rooms) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) map[y * MW + x] = 0;
-    for (let i = 1; i < rooms.length; i++) {
-      let best = 0, bd = 1e9;
-      for (let j = 0; j < i; j++) { const d = Math.abs(rooms[i].cx - rooms[j].cx) + Math.abs(rooms[i].cy - rooms[j].cy); if (d < bd) { bd = d; best = j; } }
-      corridor(rooms[i], rooms[best]);
-    }
-    for (let k = 0; k < 2; k++) { const a = rooms[randInt(rng, 0, rooms.length - 1)], b = rooms[randInt(rng, 0, rooms.length - 1)]; if (a !== b) corridor(a, b); }
-    for (let i = 0; i < map.length; i++) if (map[i] === 1 && rng() < 0.2) map[i] = 4;
-
-    const start = rooms[0];
-    let exitRoom = rooms[1], fd = -1;
-    for (const r of rooms) { const d = Math.hypot(r.cx - start.cx, r.cy - start.cy); if (d > fd) { fd = d; exitRoom = r; } }
-    const ent = placeDoor(start, ENTRANCE);
-    placeDoor(exitRoom, EXIT);
-    P.x = ent.ix + 0.5; P.y = ent.iy + 0.5; P.a = Math.atan2(ent.iy - ent.y, ent.ix - ent.x);
+    let ok = false;
+    for (let k = 0; k < 60 && !ok; k++) { ok = build(lvl); genTries = k + 1; }
 
     enemies = []; props = []; pickups = []; floaters = [];
     const others = rooms.slice(1);
-    const count = 3 + lvl * 2;
-    for (let i = 0, tries = 0; i < count && tries < 200; tries++) {
+    const count = 4 + lvl * 2;
+    for (let i = 0, tries = 0; i < count && tries < 400; tries++) {
       const r = others[randInt(rng, 0, others.length - 1)];
-      const x = r.x + 0.5 + rng() * (r.w - 1), y = r.y + 0.5 + rng() * (r.h - 1);
-      if (Math.hypot(x - P.x, y - P.y) < 6) continue;
+      const x = r.x + 0.5 + rng() * (r.w - 1), y = r.y + 0.5 + rng() * (r.h - 1), ti = tileOf(x, y);
+      if (map[ti] !== 0 || !reach[ti] || solidAt(x, y, 0.26)) continue;
+      if (Math.hypot(x - P.x, y - P.y) < 7) continue;
       if (enemies.some(e => Math.hypot(e.x - x, e.y - y) < 1)) continue;
       const type = rng() < Math.max(0.2, 0.6 - lvl * 0.1) ? 'slug' : 'skeleton';
       enemies.push(makeEnemy(type, x, y));
@@ -80,41 +80,185 @@ const Dungeon = (() => {
     }
     for (const r of rooms) {
       if (r.w < 4 || r.h < 4) continue;
-      const cx = rng() < 0.5 ? r.x + 0.6 : r.x + r.w - 0.6, cy = rng() < 0.5 ? r.y + 0.6 : r.y + r.h - 0.6;
-      props.push({ type: 'brazier', x: cx, y: cy, ph: rng() * 3 });
+      for (let k = 0; k < (r.kind === 'room' ? 1 : 3); k++) {
+        const cx = rng() < 0.5 ? r.x + 0.6 : r.x + r.w - 0.6, cy = rng() < 0.5 ? r.y + 0.6 : r.y + r.h - 0.6;
+        if (map[tileOf(cx, cy)] === 0 && !props.some(p => Math.hypot(p.x - cx, p.y - cy) < 1)) props.push({ type: 'brazier', x: cx, y: cy, ph: rng() * 3 });
+      }
     }
     flowTile = -1;
   }
-  function corridor(a, b) {
-    let x = a.cx, y = a.cy;
-    const carve = () => { map[y * MW + x] = 0; };
-    if (rng() < 0.5) { while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } }
-    else { while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } }
-    carve();
+
+  function build(lvl) {
+    MW = MH = 46 + Math.min(14, lvl * 2);
+    const n = MW * MH;
+    map = new Uint8Array(n).fill(1);
+    explored = new Uint8Array(n);
+    allocHeights(1.5);
+    const fixed = new Uint8Array(n), style = new Uint8Array(n);
+    rooms = [];
+    const nHall = 1 + (rng() < 0.5 ? 1 : 0), nPit = rng() < 0.75 ? 1 : 0, want = 8 + Math.min(4, lvl);
+    for (let t = 0; t < 2000 && rooms.length < want; t++) {
+      const kind = rooms.length < nHall ? 'hall' : rooms.length < nHall + nPit ? 'pit' : 'room';
+      let w, h;
+      if (kind === 'hall') { w = randInt(rng, 10, 14); h = randInt(rng, 8, 11); if (rng() < 0.5) [w, h] = [h, w]; }
+      else if (kind === 'pit') { w = randInt(rng, 9, 11); h = randInt(rng, 9, 11); }
+      else { w = randInt(rng, 4, 8); h = randInt(rng, 4, 8); }
+      const x = randInt(rng, 2, MW - w - 3), y = randInt(rng, 2, MH - h - 3);
+      if (rooms.some(r => x < r.x + r.w + 3 && x + w + 3 > r.x && y < r.y + r.h + 3 && y + h + 3 > r.y)) continue;
+      rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1), kind });
+    }
+    if (rooms.length < 5) { genWhy = 'rooms'; return false; }
+    // link each room to its nearest earlier room (a tree), plus a couple of loops
+    const links = [];
+    for (let i = 1; i < rooms.length; i++) {
+      let best = 0, bd = 1e9;
+      for (let j = 0; j < i; j++) { const d = Math.abs(rooms[i].cx - rooms[j].cx) + Math.abs(rooms[i].cy - rooms[j].cy); if (d < bd) { bd = d; best = j; } }
+      links.push([i, best]);
+    }
+    // each room sits higher or lower than the one it hangs off, as far as the corridor between can climb
+    rooms[0].z = 0;
+    for (const [i, j] of links) {
+      const a = rooms[i], b = rooms[j];
+      const gap = Math.max(0, Math.abs(a.cx - b.cx) - (a.w + b.w) / 2) + Math.max(0, Math.abs(a.cy - b.cy) - (a.h + b.h) / 2);
+      const maxD = Math.floor(STEP * Math.max(0, gap - 1) / 0.5) * 0.5;
+      const opts = [-1, -0.5, 0, 0.5, 1].filter(d => Math.abs(d) <= maxD);
+      a.z = clamp(b.z + opts[randInt(rng, 0, opts.length - 1)], -2, 2);
+    }
+    for (let k = 0; k < 2; k++) { const i = randInt(rng, 0, rooms.length - 1), j = randInt(rng, 0, rooms.length - 1); if (i !== j) links.push([i, j]); }
+
+    for (const r of rooms) {
+      const ceil = r.kind === 'hall' ? 3 : r.kind === 'pit' ? 2.6 : 1.6 + ((rng() * 4) | 0) * 0.2;
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+        const i = y * MW + x; map[i] = 0; fixed[i] = 1; FB[i] = r.z; CB[i] = r.z + ceil;
+      }
+      const set = (x, y, dh) => { FB[y * MW + x] = r.z + dh; };
+      if (r.kind === 'hall') {
+        // raised dais with a step in front at one end, pillars down the length
+        const alongX = r.w >= r.h, far = rng() < 0.5;
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          const k = alongX ? (far ? r.x + r.w - 1 - x : x - r.x) : (far ? r.y + r.h - 1 - y : y - r.y);
+          if (k < 2) set(x, y, 0.5); else if (k === 2) set(x, y, 0.25);
+        }
+        if (rng() < 0.85) for (let y = r.y + 2; y < r.y + r.h - 2; y += 3) for (let x = r.x + 2; x < r.x + r.w - 2; x += 3) map[y * MW + x] = 1;
+      } else if (r.kind === 'pit') {
+        // terraced pit stepping down towards the middle
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          const d = Math.min(x - r.x, r.x + r.w - 1 - x, y - r.y, r.y + r.h - 1 - y);
+          if (d >= 2) set(x, y, -STEP * Math.min(4, d - 1));
+        }
+      } else if (r.w >= 5 && r.h >= 5 && rng() < 0.45) {
+        // half the room is a raised platform with one step up
+        const alongX = r.w >= r.h, mid = alongX ? r.x + (r.w >> 1) : r.y + (r.h >> 1);
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          const k = alongX ? x : y;
+          if (k > mid) set(x, y, 0.5); else if (k === mid) set(x, y, 0.25);
+        }
+      } else if (r.w >= 5 && r.h >= 5 && rng() < 0.4) {
+        for (let y = r.y + 1; y < r.y + r.h - 1; y++) for (let x = r.x + 1; x < r.x + r.w - 1; x++) set(x, y, -STEP);
+      }
+    }
+    // corridors: stairs or ramps, sometimes two wide
+    for (const [i, j] of links) {
+      const a = rooms[i], b = rooms[j], st = rng() < 0.4 ? 1 : 2, wide = (a.kind !== 'room' || b.kind !== 'room') && rng() < 0.4;
+      let x = a.cx, y = a.cy;
+      const carve = () => {
+        for (const [ox, oy] of wide ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0]]) {
+          const t = (y + oy) * MW + x + ox; if (x + ox >= MW - 1 || y + oy >= MH - 1) continue;
+          if (fixed[t]) { if (map[t] === 1) map[t] = 0; continue; }   // cut through a pillar if we must
+          map[t] = 0; if (!style[t]) style[t] = st;
+        }
+      };
+      if (rng() < 0.5) { while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } }
+      else { while (y !== b.cy) { carve(); y += Math.sign(b.cy - y); } while (x !== b.cx) { carve(); x += Math.sign(b.cx - x); } }
+      carve();
+    }
+    // corridor heights: relax towards the rooms they join (smooth gradients), then cut into stairs or ramps
+    const free = [];
+    for (let i = 0; i < n; i++) if (map[i] === 0 && !fixed[i]) free.push(i);
+    for (let it = 0; it < 2500; it++) for (const i of free) {
+      let sum = 0, c = 0;
+      if (map[i - 1] === 0) { sum += FB[i - 1]; c++; } if (map[i + 1] === 0) { sum += FB[i + 1]; c++; }
+      if (map[i - MW] === 0) { sum += FB[i - MW]; c++; } if (map[i + MW] === 0) { sum += FB[i + MW]; c++; }
+      if (c) FB[i] = sum / c;
+    }
+    const hl = FB.slice();
+    for (const i of free) {
+      let done = false;
+      if (style[i] === 1) {
+        const gx = map[i - 1] === 0 && map[i + 1] === 0 ? (hl[i + 1] - hl[i - 1]) / 2 : 0;
+        const gy = map[i - MW] === 0 && map[i + MW] === 0 ? (hl[i + MW] - hl[i - MW]) / 2 : 0;
+        if (Math.abs(gx) > 0.02 || Math.abs(gy) > 0.02) {
+          if (Math.abs(gx) >= Math.abs(gy)) FSX[i] = gx; else FSY[i] = gy;
+          done = true;
+        }
+      }
+      if (!done) FB[i] = Math.round(hl[i] / STEP) * STEP;
+      CB[i] = FB[i] + 1.3; CSX[i] = FSX[i]; CSY[i] = FSY[i];
+    }
+    for (let i = 0; i < n; i++) if (map[i] === 1 && rng() < 0.2) map[i] = 4;
+
+    const start = rooms[0];
+    let exitRoom = rooms[1], fd = -1;
+    for (const r of rooms) { const d = Math.hypot(r.cx - start.cx, r.cy - start.cy); if (d > fd) { fd = d; exitRoom = r; } }
+    const ent = placeDoor(start, ENTRANCE);
+    const ex = placeDoor(exitRoom, EXIT);
+    // everything important must be walkable from the entrance
+    reach = new Uint8Array(n);
+    const s0 = ent.iy * MW + ent.ix, q = [s0]; reach[s0] = 1;
+    for (let qi = 0; qi < q.length; qi++) {
+      const c = q[qi];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nb = c + dy * MW + dx;
+        if (!reach[nb] && canStep(c, nb, dx, dy)) { reach[nb] = 1; q.push(nb); }
+      }
+    }
+    let open = 0; for (let i = 0; i < n; i++) if (map[i] === 0) open++;
+    if (!reach[ex.iy * MW + ex.ix] || q.length < open * 0.8) { genWhy = 'reach ' + q.length + '/' + open + ' exit ' + reach[ex.iy * MW + ex.ix]; return false; }
+    P.x = ent.ix + 0.5; P.y = ent.iy + 0.5; P.a = Math.atan2(ent.iy - ent.y, ent.ix - ent.x);
+    P.z = floorAt(P.x, P.y); P.ez = P.z + 0.5;
+    return true;
   }
   function placeDoor(room, type) {
     const c = [];
     for (let x = room.x; x < room.x + room.w; x++) { c.push([x, room.y - 1, x, room.y]); c.push([x, room.y + room.h, x, room.y + room.h - 1]); }
     for (let y = room.y; y < room.y + room.h; y++) { c.push([room.x - 1, y, room.x, y]); c.push([room.x + room.w, y, room.x + room.w - 1, y]); }
     for (let i = c.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0; [c[i], c[j]] = [c[j], c[i]]; }
-    for (const [x, y, ix, iy] of c) if (map[y * MW + x] !== 0) { map[y * MW + x] = type; return { x, y, ix, iy }; }
-    const [x, y, ix, iy] = c[0]; map[y * MW + x] = type; return { x, y, ix, iy };
+    for (const [x, y, ix, iy] of c) if (map[y * MW + x] !== 0 && map[iy * MW + ix] === 0) { map[y * MW + x] = type; return { x, y, ix, iy }; }
+    const [x, y, ix, iy] = c[0]; map[y * MW + x] = type; map[iy * MW + ix] = 0; return { x, y, ix, iy };
   }
   function makeEnemy(type, x, y) {
     const d = DEFS[type], mult = 1 + (level - 1) * 0.25;
-    return { type, d, x, y, hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0 };
+    return { type, d, x, y, z: floorAt(x, y), hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0 };
   }
 
   // ---------- World queries ----------
   const solidTile = (x, y) => x < 0 || y < 0 || x >= MW || y >= MH || map[(y | 0) * MW + (x | 0)] !== 0;
   const solidAt = (x, y, r) => solidTile(x - r, y - r) || solidTile(x + r, y - r) || solidTile(x - r, y + r) || solidTile(x + r, y + r);
-  function tryMove(o, nx, ny, r) {
-    if (!solidAt(nx, o.y, r)) o.x = nx;
-    if (!solidAt(o.x, ny, r)) o.y = ny;
+  // blocked by walls, by ledges too tall to climb from height z, or by a ceiling too low to fit under
+  function blockedAt(x, y, r, z) {
+    for (const [ox, oy] of [[-r, -r], [r, -r], [-r, r], [r, r]]) {
+      const cx = x + ox, cy = y + oy;
+      if (solidTile(cx, cy)) return true;
+      const i = tileOf(cx, cy), f = floorI(i, cx, cy);
+      if (f > z + CLIMB) return true;
+      if (ceilI(i, cx, cy) - Math.max(f, z) < HEAD) return true;
+    }
+    return false;
   }
+  function tryMove(o, nx, ny, r) {
+    const z = o.z != null ? o.z : floorAt(o.x, o.y);
+    if (!blockedAt(nx, o.y, r, z)) o.x = nx;
+    if (!blockedAt(o.x, ny, r, z)) o.y = ny;
+    o.z = floorAt(o.x, o.y);
+  }
+  // line of sight between two standing figures, at roughly chest height, over steps and under ceilings
   function hasLOS(x0, y0, x1, y1) {
     const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 0.2);
-    for (let i = 1; i < n; i++) { const k = i / n; if (solidTile(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)) return false; }
+    const z0 = floorAt(x0, y0) + 0.45, z1 = floorAt(x1, y1) + 0.45;
+    for (let i = 1; i < n; i++) {
+      const k = i / n, x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k, z = z0 + (z1 - z0) * k;
+      if (solidTile(x, y) || floorAt(x, y) > z || ceilAt(x, y) < z) return false;
+    }
     return true;
   }
   function computeFlow(from) {
@@ -126,6 +270,7 @@ const Dungeon = (() => {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = cx + dx, ny = cy + dy, ni = ny * MW + nx;
         if (nx < 0 || ny < 0 || nx >= MW || ny >= MH || map[ni] !== 0 || flow[ni] <= flow[c] + 1) continue;
+        if (!canStep(ni, c, -dx, -dy)) continue;     // a monster on ni must be able to step into c
         flow[ni] = flow[c] + 1; q.push(ni);
       }
     }
@@ -139,7 +284,7 @@ const Dungeon = (() => {
     for (const e of enemies) {
       if (e.state === 'dead') continue;
       const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy);
-      if (d > 1.6) continue;
+      if (d > 1.6 || Math.abs(e.z - P.z) > 0.8) continue;
       if (d > 0.45 && (dx * dX + dy * dY) / d < 0.7) continue;
       if (!hasLOS(P.x, P.y, e.x, e.y)) continue;
       const dmg = 4 + ((Math.random() * 4) | 0) + Game.weaponBonus();
@@ -204,7 +349,7 @@ const Dungeon = (() => {
         case 'windup':
           if (e.t >= e.d.windup) {
             e.state = 'strike'; e.t = 0;
-            if (d <= e.d.reach + 0.45 && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.mult));
+            if (d <= e.d.reach + 0.45 && Math.abs(e.z - P.z) < 0.8 && hasLOS(e.x, e.y, P.x, P.y)) hurtPlayer(Math.round(randInt(Math.random, e.d.dmg[0], e.d.dmg[1]) * e.mult));
           }
           break;
         case 'strike': if (e.t >= e.d.strike) { e.state = 'recover'; e.t = 0; } break;
@@ -233,9 +378,9 @@ const Dungeon = (() => {
   function startTown(at) {
     mode = 'town'; lookThing = null;
     const t = Town.build();
-    map = t.map; MW = t.MW; MH = t.MH; explored = new Uint8Array(MW * MH).fill(1);
+    map = t.map; MW = t.MW; MH = t.MH; explored = new Uint8Array(MW * MH).fill(1); allocHeights(99); reach = new Uint8Array(MW * MH).fill(1);
     enemies = []; props = []; pickups = []; floaters = []; things = t.things;
-    P.x = t.start.x; P.y = t.start.y; P.a = t.start.a;
+    P.x = t.start.x; P.y = t.start.y; P.a = t.start.a; P.z = 0; P.ez = 0.5;
     flowTile = -1; sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0;
   }
   // villagers stroll about the square and stop when you're close
@@ -285,6 +430,7 @@ const Dungeon = (() => {
       P.bob += dt * 9;
       P.stepT += dt; if (P.stepT > 0.42) { P.stepT = 0; Sfx.step(); }
     }
+    P.ez += (P.z + 0.5 - P.ez) * Math.min(1, dt * 11);    // eye glides up and down steps
     if (mode === 'town') {
       if (input.pressed.KeyE && canUse()) { if (lookThing) Town.interact(lookThing); else Game.leaveTown(); return; }
       updateFolk(dt);
@@ -342,6 +488,97 @@ const Dungeon = (() => {
     }
   }
 
+
+  // Dungeon renderer: each column walks the tiles front to back (DDA). In each tile it draws the visible part
+  // of its floor and ceiling planes (exact per-pixel ray/plane hits, so ramps work), then at the boundary it
+  // draws a step face if the next floor is higher, a lintel if the next ceiling is lower, or a wall. A per-
+  // column [top, bot) window shrinks as nearer things cover the screen; dbuf keeps per-pixel depth for sprites.
+  function castDungeon(dirX, dirY, plX, plY, flick) {
+    px.fill(0xff000000); dbuf.fill(1e9);
+    const eye = P.ez, hz = horizon, posX = P.x, posY = P.y, fl = Art.tex.floor, ce = Art.tex.ceil;
+    const shade = (c, f, side) => {
+      const k = f * side;
+      return 0xff000000 | ((((c >> 16) & 255) * k * 0.8) << 16) | ((((c >> 8) & 255) * k * 0.92) << 8) | ((c & 255) * k);
+    };
+    lookDist = 99; lookType = 0;
+    for (let x = 0; x < W; x++) {
+      const camX = 2 * x / W - 1, rdx = dirX + plX * camX, rdy = dirY + plY * camX;
+      let mx = posX | 0, my = posY | 0, i = my * MW + mx;
+      const ddx = rdx === 0 ? 1e30 : Math.abs(1 / rdx), ddy = rdy === 0 ? 1e30 : Math.abs(1 / rdy);
+      let stx, sty, sdx, sdy;
+      if (rdx < 0) { stx = -1; sdx = (posX - mx) * ddx; } else { stx = 1; sdx = (mx + 1 - posX) * ddx; }
+      if (rdy < 0) { sty = -1; sdy = (posY - my) * ddy; } else { sty = 1; sdy = (my + 1 - posY) * ddy; }
+      let top = 0, bot = H, tIn = 0.0005;
+      zbuf[x] = 1e9;
+      for (let g = 0; g < 200; g++) {
+        let tOut, side;
+        if (sdx < sdy) { tOut = sdx; sdx += ddx; mx += stx; side = 0; } else { tOut = sdy; sdy += ddy; my += sty; side = 1; }
+        // floor and ceiling of tile i are linear along the ray: z(t) = a + b t
+        const ox = posX - (i % MW) - 0.5, oy = posY - ((i / MW) | 0) - 0.5;
+        const fa = FB[i] + FSX[i] * ox + FSY[i] * oy, fb = FSX[i] * rdx + FSY[i] * rdy;
+        const ca = CB[i] + CSX[i] * ox + CSY[i] * oy, cb = CSX[i] * rdx + CSY[i] * rdy;
+        const zIn = fa + fb * tIn, zOut = fa + fb * tOut, cIn = ca + cb * tIn, cOut = ca + cb * tOut;
+        // floor span
+        const yfIn = hz + (eye - zIn) * H / tIn, yfOut = hz + (eye - zOut) * H / tOut;
+        if (yfOut < yfIn) {
+          const ya = Math.max(top, Math.ceil(yfOut - 0.5)), yb = Math.min(bot - 1, Math.floor(yfIn - 0.5));
+          for (let y = ya; y <= yb; y++) {
+            const t = (eye - fa) / (fb + (y + 0.5 - hz) / H);
+            const f = Math.min(1, fogF(t) * flick), wx = posX + rdx * t, wy = posY + rdy * t;
+            const o = y * W + x;
+            px[o] = shade(fl[((((wy * TEXN) | 0) & 63) << 6) | (((wx * TEXN) | 0) & 63)], f, 1); dbuf[o] = t;
+          }
+          bot = Math.min(bot, Math.max(top, ya));
+        }
+        // ceiling span
+        const ycIn = hz + (eye - cIn) * H / tIn, ycOut = hz + (eye - cOut) * H / tOut;
+        if (ycOut > ycIn) {
+          const ya = Math.max(top, Math.ceil(ycIn - 0.5)), yb = Math.min(bot - 1, Math.floor(ycOut - 0.5));
+          for (let y = ya; y <= yb; y++) {
+            const t = (eye - ca) / (cb + (y + 0.5 - hz) / H);
+            const f = Math.min(1, fogF(t) * flick), wx = posX + rdx * t, wy = posY + rdy * t;
+            const o = y * W + x;
+            px[o] = shade(ce[((((wy * TEXN) | 0) & 63) << 6) | (((wx * TEXN) | 0) & 63)], f, 1); dbuf[o] = t;
+          }
+          top = Math.max(top, Math.min(bot, yb + 1));
+        }
+        if (top >= bot || fogF(tOut) <= 0.005) break;
+        // next tile
+        const out = mx < 0 || my < 0 || mx >= MW || my >= MH;
+        const ni = out ? -1 : my * MW + mx, t = out ? 1 : map[ni];
+        const bx = posX + rdx * tOut, by = posY + rdy * tOut;
+        let wallX = side === 0 ? by : bx; wallX -= Math.floor(wallX);
+        let texX = (wallX * TEXN) | 0;
+        if (side === 0 && rdx > 0) texX = 63 - texX;
+        if (side === 1 && rdy < 0) texX = 63 - texX;
+        const fog = Math.min(1, fogF(tOut) * flick), sd = side === 1 ? 0.78 : 1, k = H / tOut;
+        // a vertical face at distance tOut between heights z0 (low) and z1 (high), clipped to the window
+        const face = (z0, z1, door) => {
+          const ya = Math.max(top, Math.ceil(hz + (eye - z1) * k - 0.5)), yb = Math.min(bot - 1, Math.floor(hz + (eye - z0) * k - 0.5));
+          for (let y = ya; y <= yb; y++) {
+            const z = eye - (y + 0.5 - hz) / k, o = y * W + x;
+            let c;
+            if (door && z - z0 < 1) c = WT[t][((((1 - (z - z0)) * 64) | 0) & 63) << 6 | texX];
+            else c = (t === 4 ? WT[4] : WT[1])[((((64 - z) * 64) | 0) & 63) << 6 | texX];
+            px[o] = shade(c, door && z - z0 < 1 ? Math.min(1, fog * 1.25 + 0.08) : fog, sd); dbuf[o] = tOut;
+          }
+          return [ya, yb];
+        };
+        if (out || t !== 0) {
+          face(zOut, cOut, t === EXIT || t === ENTRANCE);
+          zbuf[x] = tOut;
+          if (x === (W >> 1)) { lookDist = tOut; lookType = t; }
+          break;
+        }
+        const zB = floorI(ni, bx, by), cB = ceilI(ni, bx, by);
+        if (zB > zOut + 0.001) { const [ya] = face(zOut, zB, false); bot = Math.min(bot, Math.max(top, ya)); }
+        if (cB < cOut - 0.001) { const [, yb] = face(cB, cOut, false); top = Math.max(top, Math.min(bot, yb + 1)); }
+        if (top >= bot) break;
+        i = ni; tIn = tOut;
+      }
+    }
+  }
+
   function render(ctx, cw, ch) {
     const dirX = Math.cos(P.a), dirY = Math.sin(P.a), plX = -dirY * FOV, plY = dirX * FOV;
     const town = mode === 'town';
@@ -353,8 +590,9 @@ const Dungeon = (() => {
     const sky = TT.sky, SKYW = TT.SKYW, SKYH = TT.SKYH;
     const skyBase = P.a / (Math.PI * 2) * SKYW;
 
-    // floor + ceiling (or sky)
-    for (let y = 0; y < H; y++) {
+    if (!town) castDungeon(dirX, dirY, plX, plY, flick);
+    // town: flat floor + sky, two-storey walls
+    if (town) for (let y = 0; y < H; y++) {
       const p = y - horizon, row = y * W;
       if (town && p < 0.5) {
         const sr = clamp(Math.floor(y - horizon + SKYH), 0, SKYH - 1) * SKYW;
@@ -385,7 +623,7 @@ const Dungeon = (() => {
     }
 
     // walls
-    for (let x = 0; x < W; x++) {
+    if (town) for (let x = 0; x < W; x++) {
       const camX = 2 * x / W - 1, rdx = dirX + plX * camX, rdy = dirY + plY * camX;
       let mx = posX | 0, my = posY | 0;
       const ddx = rdx === 0 ? 1e30 : Math.abs(1 / rdx), ddy = rdy === 0 ? 1e30 : Math.abs(1 / rdy);
@@ -438,7 +676,8 @@ const Dungeon = (() => {
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt });
-    for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; }
+    for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : floorAt(s.x, s.y); }
+    const eyeZ = town ? 0.5 : P.ez;
     list.sort((a, b) => b.depth - a.depth);
     lookThing = null;
     for (const s of list) {
@@ -446,7 +685,7 @@ const Dungeon = (() => {
       const fr = s.f, fw = fr.w, fh = fr.h, data = fr.data;
       const scrX = (W / 2) * (1 + s.tx / s.depth);
       const sh = s.h * H / s.depth, swd = sh * fw / fh;
-      const bottom = horizon + half / s.depth - s.z * H / s.depth, top = bottom - sh;
+      const bottom = horizon + (eyeZ - s.fz - s.z) * H / s.depth, top = bottom - sh;
       const x0 = scrX - swd / 2;
       if (s.ref) s.ref.proj = { x: scrX, top, depth: s.depth };
       if (s.talk && s.depth < 2.0 && Math.abs(scrX - W / 2) < Math.max(swd * 0.3, 6) && s.depth < zbuf[W >> 1] + 0.2) lookThing = s.ref;
@@ -457,9 +696,10 @@ const Dungeon = (() => {
       if (town) { const f = tfog(s.depth); ffr = ffg = ffb = f; hr = HR * (1 - f); hg = HG * (1 - f); hb = HB * (1 - f); }
       else { const f = s.bright ? 1 : Math.min(1, fogF(s.depth) * flick); ffr = f; ffg = s.bright ? 1 : f * 0.92; ffb = s.bright ? 1 : f * 0.8; }
       for (let x = xa; x <= xb; x++) {
-        if (s.depth >= zbuf[x]) continue;
+        if (town && s.depth >= zbuf[x]) continue;
         const u = Math.min(fw - 1, ((x - x0) / swd * fw) | 0);
         for (let y = ya; y <= yb; y++) {
+          if (!town && dbuf[y * W + x] < s.depth) continue;
           const v = Math.min(fh - 1, ((y - top) / sh * fh) | 0);
           const c = data[v * fw + u];
           if ((c >>> 24) < 128) continue;
@@ -481,8 +721,10 @@ const Dungeon = (() => {
     const dx = x - P.x, dy = y - P.y, depth = dirX * dx + dirY * dy;
     if (depth < 0.2) return null;
     const sx = (W / 2) * (1 + ((dirX * dy - dirY * dx) / FOV) / depth);
-    if (sx < 0 || sx >= W || depth > zbuf[sx | 0]) return null;
-    return { x: sx, y: horizon + (H / 2) / depth - z * H / depth, depth };
+    if (sx < 0 || sx >= W) return null;
+    const town = mode === 'town', sy = horizon + ((town ? 0.5 : P.ez) - (town ? 0 : floorAt(x, y)) - z) * H / depth;
+    if (town ? depth > zbuf[sx | 0] : dbuf[clamp(sy | 0, 0, H - 1) * W + (sx | 0)] < depth - 0.3) return null;
+    return { x: sx, y: sy, depth };
   }
 
   // ---------- 3D sword + shield (see viewmodel.js) ----------
@@ -670,5 +912,5 @@ const Dungeon = (() => {
     return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _sw: sw, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _sw: sw, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();
