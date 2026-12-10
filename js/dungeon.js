@@ -497,13 +497,17 @@ const Dungeon = (() => {
   const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56, CUT_N = vn([-0.447, 0.894, 0]);
   const GUARD = { p: [0.24, -0.29, 0.64], d: vn([-0.15, 1, 0.42]) };
   const ease = { io: t => t * t * (3 - 2 * t), in: t => t * t, out: t => 1 - (1 - t) * (1 - t), lin: t => t };
+  // slash: the whole arm swings from the shoulder SS like a rigid lever, and the blade is locked to it at a fixed
+  // wrist angle - it never turns in the hand. Keys give the arm direction; hand = SS + A * ARM_L.
+  const SS = [0.25, -0.32, 0.02], ARM_L = 0.75, WRIST = 0.12;
+  const lockedBlade = A => { const q = vn(vcross(CUT_N, A));
+    return vn(A.map((x, k) => x * Math.cos(WRIST) + q[k] * Math.sin(WRIST))); };
+  const ak = (u, a, e) => { const A = vn(a); return { u, p: SS.map((x, k) => x + A[k] * ARM_L), d: lockedBlade(A), e }; };
   const ATTACKS = {
-    // forehand slash: cocked over the right shoulder, cut across the middle at full reach, carry through low left
-    1: [{ u: 0, ...GUARD, e: 'io' },
-        { u: 0.33, p: [0.36, -0.06, 0.56], d: vn([0.35, 0.65, -0.2]), e: 'in' },
-        { u: 0.43, p: [0.06, -0.16, 0.76], d: vn([-0.55, -0.25, 0.8]), e: 'lin' },
-        { u: 0.53, p: [-0.28, -0.32, 0.66], d: vn([-0.6, -0.4, 0.55]), e: 'out' },
-        { u: 0.66, p: [-0.32, -0.4, 0.6], d: vn([-0.6, -0.48, 0.4]), e: 'io' },
+    // forehand slash: arm and sword swing as ONE rigid piece about the shoulder (see slashKeys) -
+    // the blade never turns in the hand; the whole arm carries it from upper right, across, to lower left
+    1: [{ u: 0, ...GUARD, e: 'io' }, ak(0.3, [0.5, 0.75, 0.45], 'in'), ak(0.4, [0.2, 0.45, 0.87], 'lin'),
+        ak(0.47, [-0.55, 0.22, 0.8], 'lin'), ak(0.55, [-0.88, -0.05, 0.47], 'out'), ak(0.66, [-0.92, -0.2, 0.35], 'io'),
         { u: 1, ...GUARD }],
     // thrust: fist drawn back low, point tipped up; drive it out and up at the foe with the wrist on top
     // (forearm lies behind the fist, see drawArms), hold, recover
@@ -527,6 +531,11 @@ const Dungeon = (() => {
     const P0 = K ? sample(K, u) : GUARD;
     // edge: at rest the flat faces you; while moving, the edge turns into the motion
     let e = [1, 0, 0.25];
+    const lock = K && sw.dir === 1 ? smooth(clamp((u - 0.1) / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.66) / 0.3, 0, 1))) : 0;
+    if (lock > 0) {   // re-lock the blade to the arm exactly, every frame
+      const L = lockedBlade(vn(P0.p.map((x, k) => x - SS[k])));
+      P0.d = vn(P0.d.map((x, k) => x * (1 - lock) + L[k] * lock));
+    }
     if (K && sw.dir === 1) {
       // slash: keep the flat facing across the cut (plane through the view axis and the up-right to down-left
       // diagonal), so the blade is seen edge-on and the edge leads all the way through
@@ -564,9 +573,10 @@ const Dungeon = (() => {
     // in the thrust the forearm lies flat behind the fist (wrist on top), running back to the lower-right corner
     const over = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
     const hx = fr.p[0] + bobX, hy = fr.p[1] + bobY - hs * 0.5, hz = fr.p[2];
-    // in the slash the shoulder turns with the arm (a little torso twist), so the whole arm sweeps across
-    const twist = sw.t >= 0 && sw.dir === 1 ? (hx - GUARD.p[0]) * 0.45 : 0;
-    const sh = [lerp(SHOULDER[0] + bobX + twist, hx + 0.25, over), lerp(SHOULDER[1] + bobY - hs * 0.5, hy + 0.05, over), lerp(SHOULDER[2], hz - 0.45, over)];
+    // in the slash the arm is drawn from the swing shoulder SS, so arm and blade move as one piece
+    const arc = sw.t >= 0 && sw.dir === 1 ? smooth(clamp((u - 0.1) / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.66) / 0.3, 0, 1))) : 0;
+    const base = [0, 1, 2].map(k => lerp([SHOULDER[0] + bobX, SHOULDER[1] + bobY - hs * 0.5, SHOULDER[2]][k], [SS[0] + bobX, SS[1] + bobY, SS[2]][k], arc));
+    const sh = [lerp(base[0], hx + 0.25, over), lerp(base[1], hy + 0.05, over), lerp(base[2], hz - 0.45, over)];
     if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: hx, y: hy, z: hz, shoulder: sh }]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
     if (list.length) Viewmodel.draw(g, W, H, list, tint);
