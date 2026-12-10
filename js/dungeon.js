@@ -494,23 +494,23 @@ const Dungeon = (() => {
   const vn = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56;
+  const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56, CUT_N = vn([-0.447, 0.894, 0]);
   const GUARD = { p: [0.24, -0.29, 0.64], d: vn([-0.15, 1, 0.42]) };
   const ease = { io: t => t * t * (3 - 2 * t), in: t => t * t, out: t => 1 - (1 - t) * (1 - t), lin: t => t };
   const ATTACKS = {
     // forehand slash: cocked over the right shoulder, cut across the middle at full reach, carry through low left
     1: [{ u: 0, ...GUARD, e: 'io' },
-        { u: 0.33, p: [0.3, -0.06, 0.5], d: vn([0.45, 0.75, -0.45]), e: 'in' },
-        { u: 0.43, p: [0.1, -0.16, 0.74], d: vn([-0.7, -0.02, 0.7]), e: 'lin' },
-        { u: 0.53, p: [-0.16, -0.36, 0.6], d: vn([-0.7, -0.65, 0.25]), e: 'out' },
-        { u: 0.66, p: [-0.2, -0.42, 0.55], d: vn([-0.55, -0.8, 0.1]), e: 'io' },
+        { u: 0.33, p: [0.3, -0.06, 0.5], d: vn([0.55, 0.45, -0.6]), e: 'in' },
+        { u: 0.43, p: [0.1, -0.16, 0.74], d: vn([-0.7, -0.33, 0.62]), e: 'lin' },
+        { u: 0.53, p: [-0.16, -0.36, 0.6], d: vn([-0.75, -0.42, 0.2]), e: 'out' },
+        { u: 0.66, p: [-0.2, -0.42, 0.55], d: vn([-0.8, -0.45, -0.1]), e: 'io' },
         { u: 1, ...GUARD }],
-    // underhand thrust: drop the fist low with the point tipped up, then drive it up and out at the foe
-    // (forearm underneath the grip, see drawArms), hold, recover
+    // thrust: fist drawn back low, point tipped up; drive it out and up at the foe with the wrist on top
+    // (forearm lies behind the fist, see drawArms), hold, recover
     [-1]: [{ u: 0, ...GUARD, e: 'io' },
-        { u: 0.3, p: [0.26, -0.48, 0.46], d: vn([-0.3, 0.5, 1]), e: 'out' },
-        { u: 0.42, p: [0.13, -0.23, 0.86], d: vn([-0.34, 0.14, 1]), e: 'lin' },
-        { u: 0.58, p: [0.14, -0.24, 0.83], d: vn([-0.34, 0.14, 1]), e: 'io' },
+        { u: 0.3, p: [0.3, -0.48, 0.42], d: vn([-0.25, 0.4, 1]), e: 'out' },
+        { u: 0.42, p: [0.12, -0.37, 0.82], d: vn([-0.3, 0.25, 1]), e: 'lin' },
+        { u: 0.58, p: [0.13, -0.38, 0.79], d: vn([-0.3, 0.25, 1]), e: 'io' },
         { u: 1, ...GUARD }],
   };
   const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3); };
@@ -527,7 +527,14 @@ const Dungeon = (() => {
     const P0 = K ? sample(K, u) : GUARD;
     // edge: at rest the flat faces you; while moving, the edge turns into the motion
     let e = [1, 0, 0.25];
-    if (K) {
+    if (K && sw.dir === 1) {
+      // slash: keep the flat facing across the cut (plane through the view axis and the up-right to down-left
+      // diagonal), so the blade is seen edge-on and the edge leads all the way through
+      const w = smooth(clamp(u / 0.25, 0, 1)) * (1 - smooth(clamp((u - 0.66) / 0.3, 0, 1)));
+      const cut = vcross(P0.d, CUT_N);
+      if (vdot(cut, e) < 0) cut.forEach((x, k) => cut[k] = -x);
+      e = e.map((x, k) => x * (1 - w) + cut[k] * w);
+    } else if (K) {
       const a = sample(K, Math.max(0, u - 0.01)), b = sample(K, Math.min(1, u + 0.01));
       let v = [0, 1, 2].map(k => (b.p[k] + b.d[k] * BLADE) - (a.p[k] + a.d[k] * BLADE));
       v = v.map((x, k) => x - P0.d[k] * vdot(v, P0.d));
@@ -554,10 +561,10 @@ const Dungeon = (() => {
     const hs = 1 - eq.sword, hd = 1 - eq.shield, list = [];
     // the back of the shield faces you (planks, straps, grip); its painted face points out at the foe
     if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - brace * 0.04 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.06 - hd * 0.45 + bobY, z: 0.72, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45 + brace * 0.12, roll: 0.12, s: 0.72 }]);
-    // in the thrust the forearm swings under the fist, so the blade rises up and out of the hand
-    const under = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
+    // in the thrust the forearm lies flat behind the fist (wrist on top), running back to the lower-right corner
+    const over = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
     const hx = fr.p[0] + bobX, hy = fr.p[1] + bobY - hs * 0.5, hz = fr.p[2];
-    const sh = [lerp(SHOULDER[0] + bobX, hx + 0.08, under), lerp(SHOULDER[1] + bobY - hs * 0.5, hy - 0.55, under), lerp(SHOULDER[2], hz - 0.3, under)];
+    const sh = [lerp(SHOULDER[0] + bobX, hx + 0.25, over), lerp(SHOULDER[1] + bobY - hs * 0.5, hy + 0.05, over), lerp(SHOULDER[2], hz - 0.45, over)];
     if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: hx, y: hy, z: hz, shoulder: sh }]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
     if (list.length) Viewmodel.draw(g, W, H, list, tint);
