@@ -34,28 +34,45 @@ function hash2(x, y, s) {
 
 // Crisp pixel-art painter (no anti-aliasing).
 class Painter {
-  constructor(w, h) { this.w = w; this.h = h; this.c = makeCanvas(w, h); this.g = this.c.getContext('2d'); }
+  // s = pixels per logical unit: sprites are laid out on a 32-unit grid and painted at s x that resolution,
+  // so the same layout gets smoother curves, and dot() / half-unit sizes add fine detail.
+  constructor(w, h, s = 1) { this.s = s; this.w = Math.round(w * s); this.h = Math.round(h * s); this.c = makeCanvas(this.w, this.h); this.g = this.c.getContext('2d'); }
   rect(x, y, w, h, col) {
     if (w <= 0 || h <= 0) return this;
     this.g.fillStyle = col;
-    this.g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    const s = this.s;
+    if (s === 1) { this.g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); return this; }
+    const x0 = Math.round(x * s), y0 = Math.round(y * s);
+    this.g.fillRect(x0, y0, Math.max(1, Math.round((x + w) * s) - x0), Math.max(1, Math.round((y + h) * s) - y0));
     return this;
   }
   px(x, y, col) { return this.rect(x, y, 1, 1, col); }
+  dot(x, y, col) { this.g.fillStyle = col; this.g.fillRect(Math.round(x * this.s), Math.round(y * this.s), 1, 1); return this; }
   ellipse(cx, cy, rx, ry, col) {
     this.g.fillStyle = col;
-    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++)
-      for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-        const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
+    const s = this.s;
+    for (let y = Math.floor((cy - ry) * s); y <= Math.ceil((cy + ry) * s); y++)
+      for (let x = Math.floor((cx - rx) * s); x <= Math.ceil((cx + rx) * s); x++) {
+        const dx = ((x + 0.5) / s - cx) / rx, dy = ((y + 0.5) / s - cy) / ry;
         if (dx * dx + dy * dy <= 1) this.g.fillRect(x, y, 1, 1);
       }
     return this;
   }
   line(x0, y0, x1, y1, col, t = 1) {
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) | 0;
+    const s = this.s;
+    if (s === 1) {
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) | 0;
+      for (let i = 0; i <= n; i++) {
+        const k = n ? i / n : 0;
+        this.rect(Math.round(lerp(x0, x1, k)) - (t >> 1), Math.round(lerp(y0, y1, k)) - (t >> 1), t, t, col);
+      }
+      return this;
+    }
+    const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * s), ts = Math.max(1, Math.round(t * s));
+    this.g.fillStyle = col;
     for (let i = 0; i <= n; i++) {
-      const k = n ? i / n : 0;
-      this.rect(Math.round(lerp(x0, x1, k)) - (t >> 1), Math.round(lerp(y0, y1, k)) - (t >> 1), t, t, col);
+      const k = n ? i / n : 0, cx = (lerp(x0, x1, k) + 0.5) * s, cy = (lerp(y0, y1, k) + 0.5) * s;
+      this.g.fillRect(Math.round(cx - ts / 2), Math.round(cy - ts / 2), ts, ts);
     }
     return this;
   }

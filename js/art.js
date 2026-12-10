@@ -1,7 +1,7 @@
 'use strict';
 // All art is generated in code: 64x64 dungeon textures and small pixel-art sprites.
 const Art = (() => {
-  const T = 64;
+  const T = 64, SS = 2;   // SS: sprite pixels per layout unit
 
   // Tileable value noise (period = 64 px).
   function vnoise(x, y, cell, seed) {
@@ -101,24 +101,41 @@ const Art = (() => {
   const hexKey = h => parseInt(h.slice(1), 16);
   function finish(f, glow, opt) {
     opt = opt || {};
-    const g = f.canvas.getContext('2d'), w = f.w, h = f.h, im = g.getImageData(0, 0, w, h), d = im.data, src = new Uint8ClampedArray(d);
+    const g = f.canvas.getContext('2d'), w = f.w, h = f.h, N = w * h, im = g.getImageData(0, 0, w, h), d = im.data, src = new Uint8ClampedArray(d);
     const gs = new Set((glow || []).map(hexKey));
-    const op = i => src[i * 4 + 3] > 128, isGlow = i => gs.has((src[i * 4] << 16) | (src[i * 4 + 1] << 8) | src[i * 4 + 2]);
+    const op = new Uint8Array(N), gl = new Uint8Array(N);
+    for (let i = 0; i < N; i++) { op[i] = src[i * 4 + 3] > 128 ? 1 : 0; if (op[i] && gs.has((src[i * 4] << 16) | (src[i * 4 + 1] << 8) | src[i * 4 + 2])) gl[i] = 1; }
+    // each painted part (a run of similar colour) is treated as a rounded lump: distance to its edge gives a height,
+    // the height's slope gives a surface normal, and the normal is lit from the upper left
+    const split = opt.split || 54, R = opt.round || Math.max(2, w / 16);
+    const differs = (i, j) => !op[j] || Math.abs(src[i * 4] - src[j * 4]) + Math.abs(src[i * 4 + 1] - src[j * 4 + 1]) + Math.abs(src[i * 4 + 2] - src[j * 4 + 2]) > split;
+    const dist = new Float32Array(N).fill(R);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x; if (!op[i]) { dist[i] = 0; continue; }
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || differs(i, i - 1) || differs(i, i + 1) || differs(i, i - w) || differs(i, i + w)) dist[i] = 0.5;
+    }
+    for (let y = 1; y < h; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (op[i]) dist[i] = Math.min(dist[i], dist[i - 1] + 1, dist[i - w] + 1, dist[i - w - 1] + 1.41, dist[i - w + 1] + 1.41); }
+    for (let y = h - 2; y >= 0; y--) for (let x = w - 2; x > 0; x--) { const i = y * w + x; if (op[i]) dist[i] = Math.min(dist[i], dist[i + 1] + 1, dist[i + w] + 1, dist[i + w + 1] + 1.41, dist[i + w - 1] + 1.41); }
+    const ht = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const t = Math.min(1, dist[i] / R); ht[i] = op[i] ? Math.sqrt(1 - (1 - t) * (1 - t)) : 0; }
+    const Lx = -0.48, Ly = -0.68, Lz = 0.56, K = opt.bump != null ? opt.bump : 1.3;
+    const H = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? 0 : ht[y * w + x];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, o = i * 4;
-      if (op(i)) {
-        if (isGlow(i)) { d[o + 3] = 250; continue; }
-        const up = y === 0 || !op(i - w), dn = y === h - 1 || !op(i + w), lf = x === 0 || !op(i - 1), rt = x === w - 1 || !op(i + 1);
-        const dn2 = y >= h - 2 || !op(i + 2 * w);
-        let k = 1 + (up ? 0.2 : 0) + (lf ? 0.07 : 0) - (dn ? 0.24 : dn2 ? 0.1 : 0) - (rt ? 0.15 : 0) + (hash2(x, y, 77 + w) - 0.5) * (opt.grain != null ? opt.grain : 0.12);
-        if (opt.vshade) k *= 1.08 - (y / h) * 0.22;
+      if (op[i]) {
+        if (gl[i]) { d[o + 3] = 250; continue; }
+        const nx = -(H(x + 1, y) - H(x - 1, y)) * K, ny = -(H(x, y + 1) - H(x, y - 1)) * K, nl = Math.hypot(nx, ny, 1);
+        const lam = Math.max(0, (nx * Lx + ny * Ly + Lz) / nl);
+        let k = 0.6 + 0.72 * lam + (lam > 0.9 ? 0.1 : 0);
+        k *= 1.05 - (y / h) * 0.12;
+        k += (hash2(x, y, 77 + w) - 0.5) * (opt.grain != null ? opt.grain : 0.07);
         d[o] = src[o] * k; d[o + 1] = src[o + 1] * k; d[o + 2] = src[o + 2] * k;
       } else if (opt.outline !== false) {
         let best = -1;
-        for (const j of [y > 0 ? i - w : -1, y < h - 1 ? i + w : -1, x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1]) if (j >= 0 && op(j) && !isGlow(j)) { best = j; break; }
+        for (const j of [y > 0 ? i - w : -1, y < h - 1 ? i + w : -1, x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1]) if (j >= 0 && op[j] && !gl[j]) { best = j; break; }
         if (best < 0) continue;
-        const b = best * 4;
-        d[o] = src[b] * 0.28 + 6; d[o + 1] = src[b + 1] * 0.26 + 5; d[o + 2] = src[b + 2] * 0.26 + 5; d[o + 3] = 255;
+        const b2 = best * 4;
+        d[o] = src[b2] * 0.24 + 6; d[o + 1] = src[b2 + 1] * 0.22 + 5; d[o + 2] = src[b2 + 2] * 0.22 + 5; d[o + 3] = 255;
       }
     }
     g.putImageData(im, 0, 0);
@@ -129,7 +146,7 @@ const Art = (() => {
   // ---------- Monster sprites ----------
   const BONE = '#ddd5bb', BSH = '#a69d83', VOID = '#1c1714', EYE = '#ff6a2a', CLUB = '#6e4a2a', CLUBD = '#45301b', IRON = '#7c7f86';
   function skeleton(o) {
-    const p = new Painter(32, 32), b = o.bob || 0, x = o.lean || 0, hip = 22 + b;
+    const p = new Painter(32, 32, SS), b = o.bob || 0, x = o.lean || 0, hip = 22 + b;
     const leg = (lx, raise) => { const bot = 31 - raise; p.rect(lx, hip, 2, bot - hip, BONE); p.px(lx + 1, hip + 4, BSH); p.px(lx, hip + 5, BSH); p.rect(lx - 1, bot, 3, 1, BSH); };
     leg(12 + x, o.legL || 0); leg(18 + x, o.legR || 0);
     p.rect(12 + x, hip - 2, 8, 2, BONE); p.rect(13 + x, hip - 1, 6, 1, BSH);
@@ -140,6 +157,10 @@ const Art = (() => {
     p.ellipse(16 + x, 6 + b, 4.6, 4.4, BONE); p.rect(18 + x, 7 + b, 2, 3, BSH);
     p.rect(13 + x, 5 + b, 2, 2, VOID); p.rect(17 + x, 5 + b, 2, 2, VOID); p.px(13 + x, 6 + b, EYE); p.px(18 + x, 6 + b, EYE);
     p.px(16 + x, 8 + b, VOID); p.rect(14 + x, 10 + b, 4, 1, BONE); p.px(15 + x, 10 + b, VOID); p.px(17 + x, 10 + b, VOID);
+    p.ellipse(14.4 + x, 3.6 + b, 1.7, 1, '#f6f0de');                                        // skull shine
+    p.line(17.6 + x, 2 + b, 18.6 + x, 4.4 + b, BSH, 0.5); p.line(18.6 + x, 4.4 + b, 18 + x, 5 + b, BSH, 0.5);   // crack
+    for (let i = 0; i < 4; i++) p.rect(12.4 + x, 13.5 + b + i * 2, 7.2, 0.5, BSH);              // rib undersides
+    p.dot(13.6 + x, hip - 1.5, VOID); p.dot(18 + x, hip - 1.5, VOID);
     if (o.arm === 'up') {
       p.rect(21 + x, 3 + b, 2, 10, BONE); p.rect(21 + x, 0, 3, 5, CLUB); p.rect(20 + x, 0, 5, 2, CLUBD); p.px(22 + x, 1, IRON);
     } else if (o.arm === 'mid') {
@@ -160,7 +181,7 @@ const Art = (() => {
     return p.frame();
   }
   function skeletonDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     if (k === 0) {
       p.rect(10, 28, 12, 2, BONE); p.rect(12, 25, 8, 1, BONE); p.rect(12, 23, 8, 1, BONE); p.rect(15, 21, 2, 8, BSH);
       p.ellipse(17, 17, 4.3, 4, BONE); p.rect(15, 16, 2, 2, VOID); p.rect(19, 16, 2, 2, VOID); p.rect(21, 26, 4, 5, CLUB);
@@ -172,28 +193,53 @@ const Art = (() => {
     return p.frame();
   }
 
-  const SL = '#5f9440', SLD = '#3f6a2a', SLH = '#96c866';
+  const SL = '#5f9a40', SLD = '#2f5c26', SLL = '#88c45c', SLH = '#dcf8b4', SLM = '#1e0c0e', SLT = '#c24c66', SLW = '#f4f0dc';
+  // a glossy green slime: a wobbling dome with bubbles inside, drips at the rim, two eyes on stalks
   function slug(o) {
-    const p = new Painter(32, 32), sq = o.sq || 0, rise = o.rise || 0;
-    const rx = 13 + sq * 1.5, ry = 7 - sq * 1.2 + rise, cy = 31 - ry;
-    p.ellipse(16, cy, rx, ry, SLD); p.ellipse(16, cy - 0.8, rx - 1, ry - 1, SL);
-    p.ellipse(12.5, cy - ry * 0.45, rx * 0.4, ry * 0.28, SLH);
-    p.px(21, Math.round(cy - 1), SLD); p.px(9, Math.round(cy + 1), SLD); p.px(23, Math.round(cy + 2), SLD); p.px(18, Math.round(cy + 3), SLD);
-    const top = Math.round(cy - ry);
-    p.rect(12, top - 5, 1, 6, SL); p.rect(20, top - 5, 1, 6, SL);
-    p.ellipse(12.5, top - 6, 2, 2, '#f2f0d8'); p.ellipse(20.5, top - 6, 2, 2, '#f2f0d8');
-    p.px(12, top - 6, '#111'); p.px(20, top - 6, '#111');
-    if (o.mouth) {
-      const m = o.mouth, my = Math.round(cy + 1);
-      p.ellipse(16, my, 3 + m * 1.5, 1 + m, '#2a1210');
-      p.px(14, my - Math.round(m * 0.7), '#eee'); p.px(18, my - Math.round(m * 0.7), '#eee'); p.px(16, my + Math.round(m * 0.7), '#eee');
+    const p = new Painter(32, 32, SS), sq = o.sq || 0, rise = o.rise || 0, m = o.mouth || 0;
+    const rx = 12.5 + sq * 1.5, ry = 7.5 - sq * 1.2 + rise, cy = 31 - ry;
+    p.ellipse(16, cy, rx, ry, SLD);
+    p.ellipse(16, cy - 0.45, rx - 0.7, ry - 0.7, SL);
+    p.ellipse(14.2, cy - ry * 0.3, rx * 0.66, ry * 0.52, SLL);              // lit upper half
+    for (const dx of [-7, 2.5, 8]) { p.ellipse(16 + dx, cy - ry * 0.15 + Math.abs(dx) * 0.2, 0.55, 1.1, SLL); p.dot(16 + dx - 0.2, cy - ry * 0.15 + Math.abs(dx) * 0.2 - 0.6, SLH); }   // slick runs down the sides
+    [[20.5, cy + 2.4, 1.3], [9.5, cy + 1.6, 0.9], [22.6, cy - 1.4, 0.7], [12.4, cy + 3.8, 0.6], [18, cy - ry * 0.55, 0.55]].forEach(([x, y, r]) => {
+      p.ellipse(x, y, r, r, SLL); p.dot(x - r * 0.45, y - r * 0.45, SLH);
+    });
+    p.ellipse(10.4, cy - ry * 0.5, 2.3, 1.05, SLH); p.dot(13.4, cy - ry * 0.74, SLH); p.dot(14, cy - ry * 0.78, SLH);   // gloss
+    const top = cy - ry + 0.9;
+    for (const [ex, lean] of [[12.5, -1.2], [19.5, 1.2]]) {
+      p.line(ex, top + 1.2, ex + lean, top - 4.2, SLD, 1); p.line(ex - 0.2, top + 1, ex + lean - 0.2, top - 4, SL, 0.5);
+      const x = ex + lean, y = top - 5.6;
+      p.ellipse(x, y, 2.3, 2.4, SLD); p.ellipse(x, y, 1.85, 1.95, SLW);
+      p.ellipse(x + lean * 0.25, y + 0.3, 1, 1.15, '#3a5a22'); p.ellipse(x + lean * 0.25, y + 0.35, 0.5, 0.6, '#0c100a'); p.dot(x - 0.7, y - 0.8, '#ffffff');
+    }
+    const my = cy + ry * 0.22;
+    if (m > 0) {
+      const mw = 3 + m * 1.6, mh = 0.9 + m * 1.05;
+      p.ellipse(16, my, mw + 0.8, mh + 0.7, SLD);                          // lips
+      p.ellipse(16, my, mw, mh, SLM);                                     // throat
+      p.ellipse(16, my + mh * 0.5, mw * 0.62, mh * 0.42, SLT);              // tongue
+      p.rect(15.8, my + mh * 0.25, 0.5, mh * 0.5, '#8a2c44');
+      const nT = Math.max(3, Math.round(mw * 0.9));
+      for (let i = 0; i < nT; i++) {                                       // a row of small fangs above and below
+        const tx = 16 - mw * 0.72 + (i + 0.5) * (mw * 1.44 / nT);
+        p.rect(tx - 0.5, my - mh + 0.1, 1, 0.5, SLW); p.rect(tx - 0.25, my - mh + 0.6, 0.5, 0.5, SLW);
+        if (i % 2 && mh > 1.6) { p.rect(tx - 0.5, my + mh - 0.6, 1, 0.5, SLW); p.rect(tx - 0.25, my + mh - 1.1, 0.5, 0.5, SLW); }
+      }
+    } else {
+      p.line(12.5, my - 0.3, 14.5, my + 0.4, SLD, 0.5); p.line(14.5, my + 0.4, 17.5, my + 0.4, SLD, 0.5); p.line(17.5, my + 0.4, 19.5, my - 0.3, SLD, 0.5);
     }
     return p.frame();
   }
   function slugDead(k) {
-    const p = new Painter(32, 32);
-    if (k === 0) { p.ellipse(16, 28, 14, 4, SLD); p.ellipse(16, 27.5, 12, 3, '#4c7c34'); p.rect(11, 25, 1, 2, SL); p.rect(21, 25, 1, 2, SL); }
-    else { p.ellipse(16, 30, 15, 2, SLD); p.ellipse(13, 29.5, 5, 1, '#4c7c34'); }
+    const p = new Painter(32, 32, SS);
+    if (k === 0) {
+      p.ellipse(16, 28, 14, 4, SLD); p.ellipse(16, 27.5, 12.5, 3.1, SL); p.ellipse(13, 26.6, 6, 1.4, SLL);
+      p.ellipse(11, 23.6, 1.7, 1.7, SLW); p.ellipse(21, 23.9, 1.7, 1.7, SLW); p.dot(11, 24, '#0c100a'); p.dot(21.5, 24, '#0c100a');
+      [[19, 28, 0.8], [8, 28.3, 0.6]].forEach(([x, y, r]) => p.ellipse(x, y, r, r, SLL));
+    } else {
+      p.ellipse(16, 30, 15, 2, SLD); p.ellipse(15, 29.6, 12, 1.3, SL); p.ellipse(12, 29.3, 5, 0.6, SLL); p.ellipse(22, 29.2, 1.2, 0.8, SLW);
+    }
     return p.frame();
   }
 
@@ -201,7 +247,7 @@ const Art = (() => {
   // ---------- More monsters (biomes past the crypt) ----------
   const RAT = '#6b5a4c', RATD = '#4a3d33', RATL = '#8f7c6a', PINK = '#d89a9a';
   function rat(o) {
-    const p = new Painter(32, 32), b = o.bob || 0, rise = o.rise || 0, sq = o.sq || 0, hy = 21 - rise + b;
+    const p = new Painter(32, 32, SS), b = o.bob || 0, rise = o.rise || 0, sq = o.sq || 0, hy = 21 - rise + b;
     p.line(22, 28, 29, 25 - b, PINK, 1); p.line(29, 25 - b, 30, 20, PINK, 1);
     p.ellipse(16, 26 - rise * 0.4, 10 + sq, 5 - sq * 0.5, RATD); p.ellipse(16, 25.5 - rise * 0.4, 9 + sq, 4 - sq * 0.5, RAT); p.ellipse(12.5, 23.5 - rise * 0.4, 4, 1.5, RATL);
     p.rect(8 + (o.legL || 0), 30, 3, 2, PINK); p.rect(21 - (o.legR || 0), 30, 3, 2, PINK);
@@ -209,11 +255,15 @@ const Art = (() => {
     p.ellipse(16, hy, 5, 4, RAT); p.ellipse(16, hy + 2.5, 2.6, 2, RATL); p.px(15, hy + 3, '#2a1a1a'); p.px(16, hy + 3, '#2a1a1a');
     p.px(14, hy - 1, '#ff3a2a'); p.px(18, hy - 1, '#ff3a2a');
     if (o.mouth) { p.rect(14, hy + 4, 4, 1 + o.mouth, '#2a1010'); p.px(14, hy + 4, '#f4f0d8'); p.px(17, hy + 4, '#f4f0d8'); }
-    p.line(12, hy + 2, 7, hy + 1, '#bfb0a0', 1); p.line(20, hy + 2, 25, hy + 1, '#bfb0a0', 1);
+    for (let i = 0; i < 10; i++) { const fx = 8.5 + i * 1.5, fy = 22.4 - rise * 0.4 - Math.sin(i / 9 * Math.PI) * 2.2; p.line(fx, fy, fx + 0.9, fy + 1.4, RATD, 0.5); }   // fur
+    for (let i = 1; i < 5; i++) p.dot(lerp(22, 29, i / 5), lerp(28, 25 - b, i / 5), '#b07070');   // tail rings
+    p.line(12, hy + 2, 7, hy + 1, '#cfc2b0', 0.5); p.line(12, hy + 2.5, 7.5, hy + 3.2, '#cfc2b0', 0.5); p.line(20, hy + 2, 25, hy + 1, '#cfc2b0', 0.5); p.line(20, hy + 2.5, 24.5, hy + 3.2, '#cfc2b0', 0.5);
+    p.dot(14.4, hy - 1.4, '#ffd0c0'); p.dot(18.4, hy - 1.4, '#ffd0c0');
+    for (const cx of [8.5 + (o.legL || 0), 21.5 - (o.legR || 0)]) { p.dot(cx, 31.5, '#e8e0d0'); p.dot(cx + 1, 31.5, '#e8e0d0'); }
     return p.frame();
   }
   function ratDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     p.ellipse(16, 29, 10, 2.8 - k, RATD); p.ellipse(15, 28.6, 8, 1.9 - k * 0.6, RAT); p.line(25, 30, 30, 29, PINK, 1);
     if (!k) { p.rect(9, 26, 2, 2, PINK); p.rect(21, 26, 2, 2, PINK); }
     return p.frame();
@@ -221,31 +271,37 @@ const Art = (() => {
 
   const BATB = '#3a2c38', BATW = '#55404f', BATD = '#241a22';
   function bat(o) {
-    const p = new Painter(32, 32), w = o.wing || 0, cy = 16 + (o.bob || 0);
+    const p = new Painter(32, 32, SS), w = o.wing || 0, cy = 16 + (o.bob || 0);
     const midY = [9, 14, 20][w], tipY = [4, 12, 24][w];
-    for (const sd of [-1, 1]) for (let k = 0; k <= 15; k++) {
-      const boneY = k < 6 ? lerp(cy - 1, midY, k / 6) : lerp(midY, tipY, (k - 6) / 9);
-      const lowY = cy + 4 - Math.max(0, k - 9) * 0.5 + (k % 5 < 2 ? 0 : 1.5);
-      const y0 = Math.min(boneY, lowY), y1 = Math.max(boneY, lowY);
-      p.rect(16 + sd * (3 + k) - (sd < 0 ? 0 : 0), y0, 1, y1 - y0 + 1, k % 5 === 0 ? BATD : BATW);
-      p.px(16 + sd * (3 + k), boneY, BATD);
+    for (const sd of [-1, 1]) {
+      const bone = k => k < 6 ? lerp(cy - 1, midY, k / 6) : lerp(midY, tipY, (k - 6) / 9);
+      const low = k => cy + 4 - Math.max(0, k - 9) * 0.5 + (k % 5 < 2 ? 0 : 1.5);
+      for (let k = 0; k <= 15; k++) {   // the membrane, one column at a time, scalloped along the bottom
+        const y0 = Math.min(bone(k), low(k)), y1 = Math.max(bone(k), low(k));
+        p.rect(16 + sd * (3 + k), y0, 1, y1 - y0 + 1, k > 12 ? BATB : BATW);
+      }
+      for (let k = 0; k < 15; k++) p.line(16 + sd * (3 + k), bone(k), 16 + sd * (4 + k), bone(k + 1), BATD, 0.5);   // leading-edge bone
+      for (const f of [5, 10, 15]) p.line(16 + sd * 3, cy - 1, 16 + sd * (3 + f), low(f) - 0.5, BATD, 0.5);           // finger bones
     }
     p.ellipse(16, cy + 1, 3.6, 5, BATB);
     p.rect(13, cy - 7, 2, 4, BATB); p.rect(17, cy - 7, 2, 4, BATB);
     p.ellipse(16, cy - 3, 3.2, 2.8, BATB);
     p.px(15, cy - 3, '#ff4030'); p.px(17, cy - 3, '#ff4030');
+    p.rect(13.5, cy - 6.5, 1, 2, '#6a3a4a'); p.rect(17.5, cy - 6.5, 1, 2, '#6a3a4a');                    // inner ears
+    for (let i = 0; i < 6; i++) p.dot(14.5 + hash2(i, 3, 9) * 3, cy - 1 + hash2(i, 4, 9) * 5, '#4c3a48');   // fur
+    if (!o.mouth) { p.dot(15.5, cy - 1.2, '#f4f0d8'); p.dot(16.5, cy - 1.2, '#f4f0d8'); }
     if (o.mouth) { p.rect(15, cy - 1, 3, 1 + o.mouth, '#1a0808'); p.px(15, cy - 1, '#f4f0d8'); p.px(17, cy - 1, '#f4f0d8'); }
     return p.frame();
   }
   function batDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     p.ellipse(16, 30 - k, 9, 1.6, BATW); p.ellipse(16, 29.5 - k, 3, 2, BATB); p.px(15, 29 - k, '#5a1a1a');
     return p.frame();
   }
 
   const HUSK = '#7d8a6c', HUSKD = '#5a664e', HUSKL = '#9aa884', RAG = '#4a4438', RAGD = '#2f2b24';
   function husk(o) {
-    const p = new Painter(32, 32), b = o.bob || 0, x = o.lean || 0, hip = 21 + b;
+    const p = new Painter(32, 32, SS), b = o.bob || 0, x = o.lean || 0, hip = 21 + b;
     p.rect(12 + x, hip, 3, 10 - (o.legL || 0), HUSKD); p.rect(17 + x, hip, 3, 10 - (o.legR || 0), HUSKD);
     p.rect(11 + x, 31 - (o.legL || 0), 4, 1, RAGD); p.rect(17 + x, 31 - (o.legR || 0), 4, 1, RAGD);
     const arm = (sx, ex, ey) => { p.line(sx, 11 + b, ex, ey, HUSKD, 3); p.rect(ex - 1, ey - 1, 3, 3, HUSKL); };
@@ -260,11 +316,15 @@ const Art = (() => {
     p.ellipse(16 + x, 6 + b, 4.2, 4.5, HUSK); p.rect(18 + x, 4 + b, 2, 6, HUSKD);
     p.rect(13 + x, 5 + b, 2, 2, '#1a1c14'); p.rect(17 + x, 5 + b, 2, 2, '#1a1c14'); p.px(13 + x, 5 + b, '#d8e8a0'); p.px(18 + x, 5 + b, '#d8e8a0');
     p.rect(14 + x, 9 + b, 4, o.arm === 'up' ? 2 : 1, '#2a1c18');
+    for (let i = 0; i < 3; i++) p.line(12.6 + x, 12.6 + b + i * 1.8, 18 + x, 12.6 + b + i * 1.8, HUSKD, 0.5);   // ribs under the skin
+    for (let i = 0; i < 5; i++) p.dot(13.2 + x + i * 1.2, 18.2 + b + (i & 1) * 0.5, '#2a2a20');                // stitched seam
+    p.ellipse(19 + x, 15 + b, 1, 0.8, '#a8b08a'); p.dot(18.7 + x, 14.7 + b, '#d0d8b0');                         // a bloated blister
+    for (let i = 0; i < 6; i++) p.line(10.5 + x + i * 2, hip + 3, 10.2 + x + i * 2, hip + 4.5 + hash2(i, 1, 4) * 1.5, RAGD, 0.5);   // frayed hem
     p.line(12 + x, 2 + b, 11 + x, 8 + b, '#2a2a20', 1); p.line(14 + x, 1 + b, 14 + x, 3 + b, '#2a2a20', 1); p.line(19 + x, 2 + b, 21 + x, 7 + b, '#2a2a20', 1);
     return p.frame();
   }
   function huskDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     if (!k) { p.ellipse(16, 26, 7, 4, HUSKD); p.ellipse(15, 25.5, 6, 3.4, HUSK); p.ellipse(16, 20, 4, 3.5, HUSK); p.rect(10, 28, 12, 3, RAG); }
     else { p.ellipse(16, 29.5, 11, 2.4, HUSKD); p.ellipse(15, 29, 9, 1.8, HUSK); p.ellipse(25, 29, 3.4, 2.4, HUSK); p.rect(8, 30, 10, 1, RAG); }
     return p.frame();
@@ -272,7 +332,7 @@ const Art = (() => {
 
   const CAP = '#8a3a5a', CAPD = '#5e2440', CAPS = '#ecdcc4', STALK = '#d8ccb0', STALKD = '#a89c80', GLOW = '#9cf0d0';
   function shambler(o) {
-    const p = new Painter(32, 32), b = o.bob || 0, puff = o.puff || 0;
+    const p = new Painter(32, 32, SS), b = o.bob || 0, puff = o.puff || 0;
     p.line(14, 25 + b, 11 + (o.legL || 0), 31, STALKD, 2); p.line(18, 25 + b, 21 - (o.legR || 0), 31, STALKD, 2);
     p.ellipse(16, 20 + b, 6, 7, STALKD); p.ellipse(15.4, 19.6 + b, 5, 6.4, STALK);
     const ay = o.arm === 'up' ? 9 : o.arm === 'mid' ? 13 : o.arm === 'swing' ? 22 : o.arm === 'follow' ? 27 : 18;
@@ -283,11 +343,14 @@ const Art = (() => {
     p.rect(17 - rx, cy + 1, rx * 2 - 2, 2, CAPD);
     for (let x = 18 - rx; x < 14 + rx; x += 3) p.px(x, cy + 2, GLOW);
     p.ellipse(11, cy - 3, 2, 1.4, CAPS); p.ellipse(18, cy - 4.5, 1.6, 1.2, CAPS); p.ellipse(22, cy - 1, 1.4, 1, CAPS); p.ellipse(8, cy, 1, 1, CAPS);
+    p.dot(10.4, cy - 3.6, '#ffffff'); p.dot(17.6, cy - 5, '#ffffff'); p.dot(21.6, cy - 1.4, '#ffffff');
+    for (let gx = 19 - rx; gx < 13 + rx; gx += 1.5) p.line(gx, cy + 2.6, gx + (gx < 16 ? 0.6 : -0.6), cy + 4, CAPD, 0.5);   // gills under the cap
+    p.line(14, 20 + b, 14.4, 25 + b, STALKD, 0.5); p.line(17.4, 19 + b, 17, 24.5 + b, STALKD, 0.5);                       // stalk fibres
     if (o.spores) for (let i = 0; i < 14; i++) p.px(4 + hash2(i, 1, 7) * 24, 2 + hash2(i, 2, 7) * 26, i & 1 ? GLOW : '#c8f0a0');
     return p.frame();
   }
   function shamblerDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     if (!k) { p.ellipse(16, 27, 6, 4, STALKD); p.ellipse(19, 22, 11, 5, CAPD); p.ellipse(18.5, 21.5, 10, 4.4, CAP); p.ellipse(14, 20, 1.6, 1, CAPS); }
     else { p.ellipse(16, 30, 13, 2, CAPD); p.ellipse(16, 29.6, 11, 1.4, CAP); p.ellipse(10, 30, 4, 1.2, STALK); }
     return p.frame();
@@ -296,7 +359,7 @@ const Art = (() => {
   const IMP = '#c0402a', IMPD = '#842818', IMPL = '#e86a40', HORN = '#2a1a14', F1 = '#ffb030', F2 = '#ff6a18', F3 = '#fff0a0';
   const flame = (p, x, y, r) => { p.ellipse(x, y, r, r * 1.15, F2); p.ellipse(x, y + r * 0.2, r * 0.65, r * 0.7, F1); p.ellipse(x, y + r * 0.3, r * 0.3, r * 0.35, F3); };
   function imp(o) {
-    const p = new Painter(32, 32), b = o.bob || 0;
+    const p = new Painter(32, 32, SS), b = o.bob || 0;
     p.ellipse(9, 15 + b, 5, 6, '#3a1a14'); p.ellipse(23, 15 + b, 5, 6, '#3a1a14');
     p.line(19, 24 + b, 26, 27, IMPD, 1); p.px(27, 26, IMPD); p.px(27, 28, IMPD);
     p.line(14, 23 + b, 12 + (o.legL || 0), 30, IMPD, 2); p.line(18, 23 + b, 20 - (o.legR || 0), 30, IMPD, 2);
@@ -307,6 +370,9 @@ const Art = (() => {
     p.line(12, 7 + b, 9, 2 + b, HORN, 2); p.line(20, 7 + b, 23, 2 + b, HORN, 2);
     p.rect(13, 9 + b, 2, 2, '#ffe040'); p.rect(17, 9 + b, 2, 2, '#ffe040'); p.px(14, 10 + b, '#3a1a00'); p.px(17, 10 + b, '#3a1a00');
     p.rect(13, 13 + b, 6, 1, '#3a0a08'); p.px(14, 12 + b, '#f4f0d8'); p.px(17, 12 + b, '#f4f0d8');
+    p.ellipse(16, 20.4 + b, 2.2, 2.8, IMPL); p.line(14.8, 19 + b, 17.2, 19 + b, IMPD, 0.5); p.line(15, 21 + b, 17, 21 + b, IMPD, 0.5);   // belly
+    for (const sd of [-1, 1]) { p.line(16 + sd * 7, 11 + b, 16 + sd * 11, 18 + b, '#5a2a20', 0.5); p.line(16 + sd * 7, 11 + b, 16 + sd * 9, 20 + b, '#5a2a20', 0.5); }   // wing bones
+    p.dot(10.6, 4 + b, '#5a3a2a'); p.dot(21.4, 4 + b, '#5a3a2a'); p.dot(11.4, 5.6 + b, '#5a3a2a'); p.dot(20.6, 5.6 + b, '#5a3a2a');      // horn ridges
     if (o.arm === 'up') { p.line(21, 16 + b, 24, 8 + b, IMPD, 2); flame(p, 24.5, 4.5 + b, 3.6); }
     else if (o.arm === 'mid') { p.line(21, 16 + b, 25, 12 + b, IMPD, 2); flame(p, 25.5, 9.5 + b, 2.6); }
     else if (o.arm === 'swing') { p.line(21, 16 + b, 18, 23 + b, IMPD, 2); }
@@ -315,7 +381,7 @@ const Art = (() => {
     return p.frame();
   }
   function impDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     if (!k) { p.ellipse(16, 26, 5, 4, IMPD); p.ellipse(16, 21, 4.4, 3.6, IMP); p.line(13, 19, 11, 16, HORN, 2); p.line(19, 19, 21, 16, HORN, 2); }
     else { p.ellipse(16, 30, 11, 1.8, '#2a1410'); p.ellipse(14, 29.5, 6, 1.4, IMPD); p.px(20, 29, F1); p.px(8, 30, F2); }
     return p.frame();
@@ -323,7 +389,7 @@ const Art = (() => {
 
   const WR = '#a8c0d8', WRD = '#6e88a8', WRL = '#dcecf8', WRV = '#0c121a', WEYE = '#7af0ff';
   function wraith(o) {
-    const p = new Painter(32, 32), b = o.bob || 0;
+    const p = new Painter(32, 32, SS), b = o.bob || 0;
     for (let y = 11; y < 32; y++) {
       const w = 7 + (y - 11) * 0.45, x0 = Math.round(16 - w), x1 = Math.round(16 + w);
       for (let x = x0; x <= x1; x++) {
@@ -340,10 +406,13 @@ const Art = (() => {
     p.ellipse(16, 8 + b, 6, 6.5, WRD); p.ellipse(15.6, 7.6 + b, 5.2, 5.8, WR);
     p.ellipse(16, 9.5 + b, 3.4, 4, WRV);
     p.px(14, 8 + b, WEYE); p.px(17, 8 + b, WEYE); p.px(14, 9 + b, '#3ab0c8'); p.px(17, 9 + b, '#3ab0c8');
+    for (const fx of [11.5, 14.5, 17.5, 20.5]) p.line(fx, 15 + b, fx + (fx - 16) * 0.25, 27 + b, WRD, 0.5);   // folds in the shroud
+    p.line(10.6, 6 + b, 12, 2.6 + b, WRL, 0.5); p.line(12, 2.6 + b, 15, 1.6 + b, WRL, 0.5);                // hood rim catching light
+    for (let i = 0; i < 4; i++) p.dot(12 + i * 2.6, 13.5 + b + (i & 1), '#8aa4c0');
     return p.frame();
   }
   function wraithDead(k) {
-    const p = new Painter(32, 32);
+    const p = new Painter(32, 32, SS);
     if (!k) { p.ellipse(16, 27, 10, 4, WR); p.ellipse(18, 26, 6, 2.6, WRD); p.ellipse(13, 24, 3, 2.6, WRD); }
     else { p.ellipse(16, 30, 12, 1.6, WRD); p.ellipse(14, 29.6, 6, 1, WRL); }
     return p.frame();
@@ -376,50 +445,43 @@ const Art = (() => {
     p.rect(10, 12, 4, 2, '#fff0a0');
     return p.frame();
   }
-  // A carved standing stone in the biome's own rock: same texel size as the walls (about 64 per unit), so it sits
-  // in the level instead of on top of it. It is fogged and tinted like the walls; only the runes glow.
+  // Waystone textures for the 3D stone (drawn as solid boxes by the dungeon renderer): plain dressed stone in the
+  // biome's own rock colour, and the shaft's face with four carved glyphs whose glow climbs upward (4 frames).
+  // Texel density matches the walls: about 64 texels per unit.
   const wayCache = {};
-  function waystone(key) {
+  function wayTex(key) {
     if (wayCache[key]) return wayCache[key];
     const wt = biomes[key].wall;
-    let ar = 0, ag = 0, ab = 0;   // the wall's average stone colour (mortar lines excluded by brightness)
-    let n = 0;
+    let ar = 0, ag = 0, ab = 0, n = 0;
     for (let i = 0; i < wt.length; i++) { const c = wt[i], r = c & 255, g = (c >> 8) & 255, bb = (c >> 16) & 255; if (r + g + bb < 150) continue; ar += r; ag += g; ab += bb; n++; }
     ar /= n; ag /= n; ab /= n;
-    const W = 38, H = 60;
-    const frames = [];
-    for (let k = 0; k < 4; k++) {
-      const p = new Painter(W, H), im = p.g.createImageData(W, H), d = new Uint32Array(im.data.buffer);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const cx = x - (W - 1) / 2;
-        let half, kk = 1;
-        if (y >= H - 6) { half = 18 - (y === H - 6 ? 1 : 0); kk = 0.62 + (y === H - 6 ? 0.25 : 0); }      // rough plinth
-        else if (y >= 10) half = 9.5 + (y - 10) * 0.06;                                                    // tapering shaft
-        else { const t = (10 - y); half = 9.5 - t * t * 0.07; if (half < 3) continue; }                    // rounded crown
-        if (Math.abs(cx) > half + (hash2(x, y, 5) - 0.5) * 1.2) continue;
-        const edge = half - Math.abs(cx);
-        kk *= 0.86 + vnoise(x, y, 8, 61) * 0.22 + vnoise(x, y, 4, 62) * 0.1 + hash2(x, y, 63) * 0.08;
-        if (edge < 1.5) kk *= cx < 0 ? 1.18 : 0.7;                 // bevelled edges: lit left, shadowed right
-        else if (cx > half * 0.45) kk *= 0.86;
-        if (y < H - 6 && hash2(x >> 2, y >> 1, 64) > 0.93) kk *= 0.78;   // chisel marks
-        if (y === H - 7) kk *= 0.6;
-        d[y * W + x] = rgb(ar * kk, ag * kk, ab * kk);
+    const tex = (w, h, seed, fn) => {
+      const data = new Uint32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let k = 0.86 + vnoise(x, y, 8, seed) * 0.2 + vnoise(x, y, 4, seed + 1) * 0.1 + hash2(x, y, seed + 2) * 0.07;
+        if (x === 0 || y === 0) k *= 1.15; if (x === w - 1 || y === h - 1) k *= 0.7;      // dressed, bevelled edges
+        if (hash2(x >> 2, y >> 1, seed + 3) > 0.94) k *= 0.8;                           // chisel marks
+        k *= fn ? fn(x, y) : 1;
+        data[y * w + x] = rgb(ar * k, ag * k, ab * k);
       }
-      // four carved glyphs down the face: a dark groove round a glowing core that pulses upward
-      const GLY = [['01110', '10001', '10101', '00100', '00100', '01010', '10001'], ['10001', '01010', '00100', '11111', '00100', '01010', '10001'],
-        ['00100', '01110', '10101', '00100', '10101', '01110', '00100'], ['11100', '10010', '11100', '10010', '10001', '00010', '00111']];
-      const glowRow = 46 - k * 10;
+      return { w, h, data };
+    };
+    const stone = tex(24, 24, 61), plinth = tex(44, 8, 71, (x, y) => 0.78);
+    const GLY = [['01110', '10001', '10101', '00100', '00100', '01010', '10001'], ['10001', '01010', '00100', '11111', '00100', '01010', '10001'],
+      ['00100', '01110', '10101', '00100', '10101', '01110', '00100'], ['11100', '10010', '11100', '10010', '10001', '00010', '00111']];
+    const shaft = [];
+    for (let k = 0; k < 4; k++) {
+      const t = tex(22, 52, 81, (x, y) => 1.04 - y / 52 * 0.12), d = t.data, glowRow = 44 - k * 11;
       GLY.forEach((rows, gi) => rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
         if (ch !== '1') return;
-        const x = 16 + rx, y = 13 + gi * 10 + ry;
+        const x = 8 + rx, y = 6 + gi * 10 + ry;
         const near = Math.abs(y - glowRow) < 6, c = near ? [200, 248, 255] : [80, 190, 225];
-        d[y * W + x] = (rgb(c[0], c[1], c[2]) & 0x00ffffff | (250 << 24)) >>> 0;
-        for (const [ox, oy] of [[1, 0], [0, 1], [1, 1]]) { const j = (y + oy) * W + x + ox; if ((d[j] >>> 24) !== 250) d[j] = rgb(ar * 0.32, ag * 0.32, ab * 0.32); }
+        d[y * 22 + x] = (rgb(c[0], c[1], c[2]) & 0x00ffffff | (250 << 24)) >>> 0;
+        for (const [ox, oy] of [[1, 0], [0, 1], [1, 1]]) { const j = (y + oy) * 22 + x + ox; if ((d[j] >>> 24) !== 250) d[j] = rgb(ar * 0.3, ag * 0.3, ab * 0.3); }
       })));
-      p.g.putImageData(im, 0, 0);
-      frames.push({ w: W, h: H, data: new Uint32Array(im.data.buffer.slice(0)), canvas: p.c });
+      shaft.push(t);
     }
-    return (wayCache[key] = frames);
+    return (wayCache[key] = { stone, plinth, shaft });
   }
   function gold() {
     const p = new Painter(16, 16), G = '#e8b830', GD = '#a87818', GL = '#fff0a0';
@@ -506,19 +568,20 @@ const Art = (() => {
   // Bosses: a tinted copy of a monster, with a crown for the true bosses (the crown needs 6 more rows on top).
   function variant(set, tint, crown) {
     const one = f => {
-      const pad = crown ? 6 : 0, p = new Painter(f.w, f.h + pad);
-      p.g.drawImage(f.canvas, 0, pad);
+      const S = f.w / 32, pad = crown ? 6 : 0, p = new Painter(32, f.h / S + pad, S);
+      p.g.drawImage(f.canvas, 0, pad * S);
       const im = p.g.getImageData(0, 0, p.w, p.h), d = im.data;
       for (let i = 0; i < d.length; i += 4) { d[i] *= tint[0]; d[i + 1] *= tint[1]; d[i + 2] *= tint[2]; }
       p.g.putImageData(im, 0, 0);
       if (crown && f !== set.dead[1]) {
         let top = -1, sx = 0, n = 0;
-        for (let y = pad; y < p.h && top < 0; y++) for (let x = 12; x <= 20; x++) if (d[(y * p.w + x) * 4 + 3] > 128) { top = y; }
-        for (let x = 12; x <= 20; x++) if (d[(top * p.w + x) * 4 + 3] > 128) { sx += x; n++; }
-        const cx = Math.round(sx / Math.max(1, n)), y0 = top - 4;
-        p.rect(cx - 4, y0 + 2, 9, 3, '#e8b830'); p.rect(cx - 4, y0 + 4, 9, 1, '#a87818');
+        for (let y = pad * S; y < p.h && top < 0; y++) for (let x = 12 * S; x <= 20 * S; x++) if (d[(y * p.w + x) * 4 + 3] > 128) { top = y; }
+        for (let x = 12 * S; x <= 20 * S; x++) if (d[(top * p.w + x) * 4 + 3] > 128) { sx += x; n++; }
+        const cx = Math.round(sx / Math.max(1, n) / S), y0 = Math.floor(top / S) - 4;
+        p.rect(cx - 4.5, y0 + 1.5, 10, 4.5, '#3a2808');
+        p.rect(cx - 4, y0 + 2, 9, 3, '#e8b830'); p.rect(cx - 4, y0 + 4, 9, 1, '#a87818'); p.rect(cx - 4, y0 + 2, 9, 0.5, '#fff0a0');
         p.px(cx - 4, y0, '#e8b830'); p.px(cx - 4, y0 + 1, '#e8b830'); p.px(cx, y0 - 1, '#fff0a0'); p.rect(cx, y0, 1, 2, '#e8b830'); p.px(cx + 4, y0, '#e8b830'); p.px(cx + 4, y0 + 1, '#e8b830');
-        p.px(cx, y0 + 3, '#d0302a'); p.px(cx - 2, y0 + 3, '#3ab0e0'); p.px(cx + 2, y0 + 3, '#3ab0e0');
+        p.px(cx, y0 + 3, '#d0302a'); p.px(cx - 2, y0 + 3, '#3ab0e0'); p.px(cx + 2, y0 + 3, '#3ab0e0'); p.dot(cx + 0.1, y0 + 3.1, '#ffb0a0');
       }
       return p.frame();
     };
@@ -678,7 +741,7 @@ const Art = (() => {
 
   // ---------- Townsfolk (32x32) ----------
   function person(o, pose) {
-    const p = new Painter(32, 32), b = pose.bob || 0;
+    const p = new Painter(32, 32, SS), b = pose.bob || 0;
     const legL = pose.legL || 0, legR = pose.legR || 0;
     if (!o.robe) {
       p.rect(13, 24, 2, 6 - legL, o.legs); p.rect(17, 24, 2, 6 - legR, o.legs);
@@ -857,7 +920,7 @@ const Art = (() => {
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
     brazier: [brazier(0), brazier(1), brazier(2)].map(f => finish(f, GLOWS, { grain: 0.06 })),
-    waystone,
+    wayTex,
     gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)], arrow: [arrowTail(0), arrowTail(1)] },
     sword: sword(),
     hero,

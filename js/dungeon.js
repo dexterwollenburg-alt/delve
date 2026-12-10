@@ -20,6 +20,7 @@ const Dungeon = (() => {
   const TOWN_LO = [null, TT.plainLo, TT.winLo, TT.townStone, TT.gateLo, TT.doorLo, TT.doorLo, TT.doorLo, TT.doorLo, TT.doorLo];
   const GATE = 4, HR = 196, HG = 214, HB = 228;   // haze colour for distance in daylight
   let mode = 'dungeon', things = [], lookThing = null, angOff = new Float32Array(1);
+  const NOFRAME = { w: 20, h: 40, data: new Uint32Array(800) };   // invisible stand-in so solid props can still be looked at
 
   const DEFS = {
     slug:     { name: 'Mire Slug',    hp: 9,  dmg: [2, 4], speed: 1.15, reach: 0.95, windup: 0.6,  strike: 0.3, recover: 0.55, h: 0.42, stagger: 1.0, gold: [1, 4] },
@@ -116,7 +117,19 @@ const Dungeon = (() => {
       if (map[ti] !== 0 || !reach[ti] || solidAt(x, y, 0.26)) continue;
       if (Math.hypot(x - P.x, y - P.y) < 7) continue;
       if (enemies.some(e => Math.hypot(e.x - x, e.y - y) < 1)) continue;
-      enemies.push(makeEnemy(pick(), x, y));
+      const type = pick(), PACK = { slug: [3, 5], shambler: [2, 4], rat: [3, 4] }[type];
+      if (PACK && rng() < 0.55) {
+        const want = randInt(rng, PACK[0], PACK[1]), mem = [], pid = enemies.length + 1;
+        for (let k = 0; k < want * 6 && mem.length < want; k++) {
+          const a = rng() * Math.PI * 2, rr = mem.length ? 0.7 + rng() * 1.2 : 0, ex = x + Math.cos(a) * rr, ey = y + Math.sin(a) * rr, ei = tileOf(ex, ey);
+          if (map[ei] !== 0 || !reach[ei] || solidAt(ex, ey, 0.26) || mem.some(e => Math.hypot(e.x - ex, e.y - ey) < 0.75)) continue;
+          mem.push(makeEnemy(type, ex, ey, rollSize()));
+        }
+        mem.forEach((e, k) => { e.pack = pid; e.packI = k; e.packN = mem.length; });
+        enemies.push(...mem); i += mem.length;
+        continue;
+      }
+      enemies.push(makeEnemy(type, x, y, rollSize()));
       i++;
     }
     for (const r of rooms) {
@@ -142,9 +155,15 @@ const Dungeon = (() => {
       const r = rooms[0];
       let wx = P.x + Math.cos(P.a) * 1.6, wy = P.y + Math.sin(P.a) * 1.6;
       for (let k = 0; k < 80 && (map[tileOf(wx, wy)] !== 0 || solidAt(wx, wy, 0.35) || Math.hypot(wx - P.x, wy - P.y) < 1.2); k++) { wx = r.x + 0.8 + rng() * (r.w - 1.6); wy = r.y + 0.8 + rng() * (r.h - 1.6); }
-      const wf = Art.waystone(biome.key);
-      things.push({ kind: 'waystone', x: wx, y: wy, h: 0.95, r: 0.32, name: 'Waystone', prompt: 'Touch the waystone', dot: '#7ad8ff',
-        frame: tm => wf[Math.floor(tm * 3) % 4], use: () => Town.waystone('deep') });
+      const wt = Art.wayTex(biome.key);
+      things.push({ kind: 'waystone', x: wx, y: wy, z0: floorAt(wx, wy), h: 1.1, r: 0.32, solid: 0.36, name: 'Waystone', prompt: 'Touch the waystone', dot: '#7ad8ff',
+        frame: () => NOFRAME, use: () => Town.waystone('deep'),
+        boxes: [   // plinth, step, rune-carved shaft, and a stepped cap
+          { h: 0.36, z0: 0, z1: 0.1, side: wt.plinth, top: wt.stone },
+          { h: 0.28, z0: 0.1, z1: 0.17, side: wt.plinth, top: wt.stone },
+          { h: 0.17, z0: 0.17, z1: 0.98, side: wt.shaft, top: wt.stone },
+          { h: 0.13, z0: 0.98, z1: 1.05, side: wt.stone, top: wt.stone },
+          { h: 0.07, z0: 1.05, z1: 1.11, side: wt.stone, top: wt.stone }] });
       enemies = enemies.filter(e => e.boss || Math.hypot(e.x - P.x, e.y - P.y) > 9);
     }
     flowTile = -1;
@@ -307,9 +326,16 @@ const Dungeon = (() => {
     for (const [x, y, ix, iy] of c) if (map[y * MW + x] !== 0 && map[iy * MW + ix] === 0) { map[y * MW + x] = type; return { x, y, ix, iy }; }
     const [x, y, ix, iy] = c[0]; map[y * MW + x] = type; map[iy * MW + ix] = 0; return { x, y, ix, iy };
   }
-  function makeEnemy(type, x, y) {
-    const d = DEFS[type], mult = 1 + (level - 1) * 0.18, dm = 1 + (level - 1) * 0.1;
-    return { type, art: type, d, r: 0.25, x, y, z: floorAt(x, y), hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, dm, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0, cool: 1 + Math.random() * 2 };
+  // Most monsters come in a range of sizes: a runt is small, quick and frail; a hulk is tall, slow and hits hard.
+  function rollSize() { const r = Math.random(); return r < 0.17 ? 0.7 + Math.random() * 0.14 : r > 0.8 ? 1.2 + Math.random() * 0.24 : 0.9 + Math.random() * 0.2; }
+  function makeEnemy(type, x, y, sz) {
+    const base = DEFS[type], s = sz || 1;
+    const d = s === 1 ? base : Object.assign({}, base, {
+      name: (s < 0.86 ? 'Runt ' : s > 1.18 ? 'Hulking ' : '') + base.name, h: base.h * s,
+      speed: base.speed / Math.pow(s, 0.45), reach: base.reach * (0.8 + 0.2 * s), windup: base.windup * (0.85 + 0.15 * s),
+      stagger: Math.min(1, base.stagger / (s * s)), gold: [Math.round(base.gold[0] * s), Math.round(base.gold[1] * s * s)] });
+    const mult = (1 + (level - 1) * 0.18) * Math.pow(s, 1.8), dm = (1 + (level - 1) * 0.1) * Math.pow(s, 1.2);
+    return { type, art: type, d, sz: s, r: Math.max(0.18, Math.min(0.34, 0.25 * s)), x, y, z: floorAt(x, y), hp: Math.round(d.hp * mult), maxHp: Math.round(d.hp * mult), mult, dm, state: 'idle', t: 0, anim: Math.random() * 2, hurt: 0, deadT: 0, showHp: 0, cool: 1 + Math.random() * 2 };
   }
   // a mini boss or boss: a bigger, tougher version of one of the biome's monsters
   function makeBoss(spec, x, y, big) {
@@ -490,7 +516,13 @@ const Dungeon = (() => {
   function stepToward(e, dt) {
     const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
     let tx, ty;
-    if (hasLOS(e.x, e.y, P.x, P.y)) { tx = dx / d; ty = dy / d; }
+    if (hasLOS(e.x, e.y, P.x, P.y)) {
+      tx = dx / d; ty = dy / d;
+      if (e.pack && e.flank != null && d > 1.5) {   // pack hunters fan out round you instead of queueing in a line
+        const gx = P.x + Math.cos(e.flank) * 1.1 - e.x, gy = P.y + Math.sin(e.flank) * 1.1 - e.y, gl = Math.hypot(gx, gy) || 1;
+        if (!blockedAt(e.x + gx / gl * 0.3, e.y + gy / gl * 0.3, e.r, e.z || 0) && hasLOS(e.x + gx / gl * 0.3, e.y + gy / gl * 0.3, P.x, P.y)) { tx = gx / gl; ty = gy / gl; }
+      }
+    }
     else {
       const ex = e.x | 0, ey = e.y | 0;
       let best = flow[ey * MW + ex], bx = ex, by = ey;
@@ -519,7 +551,10 @@ const Dungeon = (() => {
       switch (e.state) {
         case 'idle':
           e.anim += dt * 0.6;
-          if (!safe && d < (e.boss ? 11 : 8) && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
+          if (!safe && (d < (e.boss ? 11 : 8) && hasLOS(e.x, e.y, P.x, P.y) || e.pack && enemies.some(o => o.pack === e.pack && (o.state === 'chase' || o.state === 'windup' || o.hp < o.maxHp) && o.state !== 'dead'))) {
+            e.state = 'chase'; e.t = 0;
+            if (e.pack && e.flank == null) { const lead = Math.atan2(e.y - P.y, e.x - P.x); for (const o of enemies) if (o.pack === e.pack) o.flank = lead + (o.packI - (o.packN - 1) / 2) * 0.95; }
+          }
           break;
         case 'chase':
           if (safe && !e.boss) e.state = 'idle';
@@ -615,6 +650,10 @@ const Dungeon = (() => {
       P.bob += dt * 9;
       P.stepT += dt; if (P.stepT > 0.42) { P.stepT = 0; Sfx.step(); }
     }
+    for (const t of things) if (t.solid) {
+      const dx = P.x - t.x, dy = P.y - t.y, dd = Math.hypot(dx, dy) || 0.001, m = t.solid + 0.22;
+      if (dd < m) tryMove(P, t.x + dx / dd * m, t.y + dy / dd * m, 0.22);
+    }
     P.ez += (P.z + 0.5 - P.ez) * Math.min(1, dt * 11);    // eye glides up and down steps
     if (mode === 'town') {
       if (input.pressed.KeyE && canUse()) { if (lookThing) Town.interact(lookThing); else Game.leaveTown(); return; }
@@ -684,6 +723,57 @@ const Dungeon = (() => {
   // of its floor and ceiling planes (exact per-pixel ray/plane hits, so ramps work), then at the boundary it
   // draws a step face if the next floor is higher, a lintel if the next ceiling is lower, or a wall. A per-
   // column [top, bot) window shrinks as nearer things cover the screen; dbuf keeps per-pixel depth for sprites.
+  // Solid props: each is a few axis-aligned boxes, ray-traced per pixel against the depth buffer so they sit properly
+  // among walls and sprites. Faces are textured and shaded like walls; texels with alpha 250 glow.
+  function drawBoxes(dirX, dirY, plX, plY, flick) {
+    const fi = Math.floor(time * 3) % 4;
+    for (const t of things) if (t.boxes) for (const b of t.boxes) drawBox(t, b, fi, dirX, dirY, plX, plY, flick);
+  }
+  function drawBox(t, b, fi, dirX, dirY, plX, plY, flick) {
+    const x0 = t.x - b.h, x1 = t.x + b.h, y0 = t.y - b.h, y1 = t.y + b.h, z0 = t.z0 + b.z0, z1 = t.z0 + b.z1;
+    const ox = P.x, oy = P.y, oz = P.ez, tr = TINT[0], tg = TINT[1], tb = TINT[2];
+    let xa = W, xb = -1, ya = H, yb = -1, behind = false;
+    for (const cx of [x0, x1]) for (const cy of [y0, y1]) {
+      const dx = cx - ox, dy = cy - oy, dep = dirX * dx + dirY * dy;
+      if (dep < 0.05) { behind = true; continue; }
+      const sx = (W / 2) * (1 + (dirX * dy - dirY * dx) / FOV / dep);
+      xa = Math.min(xa, sx); xb = Math.max(xb, sx);
+      for (const cz of [z0, z1]) { const sy = horizon + (oz - cz) * H / dep; ya = Math.min(ya, sy); yb = Math.max(yb, sy); }
+    }
+    if (behind) { xa = 0; xb = W - 1; ya = 0; yb = H - 1; }
+    xa = Math.max(0, Math.floor(xa) - 1); xb = Math.min(W - 1, Math.ceil(xb) + 1); ya = Math.max(0, Math.floor(ya) - 1); yb = Math.min(H - 1, Math.ceil(yb) + 1);
+    const sideT = Array.isArray(b.side) ? b.side[fi] : b.side, topT = b.top;
+    for (let x = xa; x <= xb; x++) {
+      const camX = 2 * x / W - 1, rdx = dirX + plX * camX, rdy = dirY + plY * camX;
+      let txa, txb, tya, tyb;
+      if (Math.abs(rdx) < 1e-9) { if (ox < x0 || ox > x1) continue; txa = -1e9; txb = 1e9; } else { const a1 = (x0 - ox) / rdx, a2 = (x1 - ox) / rdx; txa = Math.min(a1, a2); txb = Math.max(a1, a2); }
+      if (Math.abs(rdy) < 1e-9) { if (oy < y0 || oy > y1) continue; tya = -1e9; tyb = 1e9; } else { const a1 = (y0 - oy) / rdy, a2 = (y1 - oy) / rdy; tya = Math.min(a1, a2); tyb = Math.max(a1, a2); }
+      const hmin = Math.max(txa, tya), hmax = Math.min(txb, tyb);
+      if (hmax < hmin || hmax < 0.05) continue;
+      for (let y = ya; y <= yb; y++) {
+        const rdz = -(y - horizon) / H;
+        let tza, tzb;
+        if (Math.abs(rdz) < 1e-9) { if (oz < z0 || oz > z1) continue; tza = -1e9; tzb = 1e9; } else { const a1 = (z0 - oz) / rdz, a2 = (z1 - oz) / rdz; tza = Math.min(a1, a2); tzb = Math.max(a1, a2); }
+        const tmin = Math.max(hmin, tza), tmax = Math.min(hmax, tzb);
+        if (tmax < tmin || tmin < 0.05) continue;
+        const i = y * W + x;
+        if (dbuf[i] <= tmin) continue;
+        const hx = ox + rdx * tmin, hy = oy + rdy * tmin, hz = oz + rdz * tmin;
+        let tex, u, v, sh;
+        if (tmin === tza) { tex = topT; u = (hx - x0) / (x1 - x0); v = (hy - y0) / (y1 - y0); sh = rdz < 0 ? 1 : 0.45; }
+        else if (tmin === txa) { tex = sideT; u = (hy - y0) / (y1 - y0); v = (z1 - hz) / (z1 - z0); sh = rdx > 0 ? 0.74 : 0.92; }
+        else { tex = sideT; u = (hx - x0) / (x1 - x0); v = (z1 - hz) / (z1 - z0); sh = rdy > 0 ? 0.62 : 0.84; }
+        const c = tex.data[Math.min(tex.h - 1, Math.max(0, (v * tex.h) | 0)) * tex.w + Math.min(tex.w - 1, Math.max(0, (u * tex.w) | 0))];
+        if ((c >>> 24) === 250) px[i] = (c | 0xff000000) >>> 0;
+        else {
+          const f = Math.min(1, fogF(tmin) * flick) * sh;
+          px[i] = 0xff000000 | ((((c >> 16) & 255) * f * tb) << 16) | ((((c >> 8) & 255) * f * tg) << 8) | ((c & 255) * f * tr);
+        }
+        dbuf[i] = tmin;
+      }
+    }
+  }
+
   function castDungeon(dirX, dirY, plX, plY, flick) {
     px.fill(0xff000000); dbuf.fill(1e9);
     const eye = P.ez, hz = horizon, posX = P.x, posY = P.y, fl = WT.floor, ce = WT.ceil, tr = TINT[0], tg = TINT[1], tb = TINT[2];
@@ -781,7 +871,7 @@ const Dungeon = (() => {
     const sky = TT.sky, SKYW = TT.SKYW, SKYH = TT.SKYH;
     const skyBase = P.a / (Math.PI * 2) * SKYW;
 
-    if (!town) castDungeon(dirX, dirY, plX, plY, flick);
+    if (!town) { castDungeon(dirX, dirY, plX, plY, flick); drawBoxes(dirX, dirY, plX, plY, flick); }
     // town: flat floor + sky, two-storey walls
     if (town) for (let y = 0; y < H; y++) {
       const p = y - horizon, row = y * W;
