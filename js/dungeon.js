@@ -494,20 +494,20 @@ const Dungeon = (() => {
   const vn = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
   const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56, CUT_N = vn([-0.447, 0.894, 0]);
+  const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56, CUT_N = vn([-0.12, 1, 0]);   // slash plane: nearly flat, dipping a touch to the left
   const GUARD = { p: [0.24, -0.29, 0.64], d: vn([-0.15, 1, 0.42]) };
   const ease = { io: t => t * t * (3 - 2 * t), in: t => t * t, out: t => 1 - (1 - t) * (1 - t), lin: t => t };
   // slash: the whole arm swings from the shoulder SS like a rigid lever, and the blade is locked to it at a fixed
   // wrist angle - it never turns in the hand. Keys give the arm direction; hand = SS + A * ARM_L.
-  const SS = [0.3, -0.34, 0.3], ARM_L = 0.55, WRIST = 0.12;
+  const SS = [0.3, -0.27, 0.3], ARM_L = 0.55, WRIST = 0.06;
   const lockedBlade = A => { const q = vn(vcross(CUT_N, A));
     return vn(A.map((x, k) => x * Math.cos(WRIST) + q[k] * Math.sin(WRIST))); };
   const ak = (u, a, e) => { const A = vn(a); return { u, p: SS.map((x, k) => x + A[k] * ARM_L), d: lockedBlade(A), e }; };
   const ATTACKS = {
     // forehand slash: arm and sword swing as ONE rigid piece about the shoulder (see slashKeys) -
     // the blade never turns in the hand; the whole arm carries it from upper right, across, to lower left
-    1: [{ u: 0, ...GUARD, e: 'io' }, ak(0.3, [0.12, 0.92, 0.25], 'in'), ak(0.4, [-0.25, 0.75, 0.6], 'lin'),
-        ak(0.47, [-0.68, 0.32, 0.66], 'lin'), ak(0.55, [-0.95, -0.02, 0.3], 'out'), ak(0.66, [-0.92, -0.25, 0.25], 'io'),
+    1: [{ u: 0, ...GUARD, e: 'io' }, ak(0.3, [0.95, 0.14, 0.1], 'in'), ak(0.4, [0.5, 0.12, 0.85], 'lin'),
+        ak(0.47, [-0.3, 0.08, 0.95], 'lin'), ak(0.55, [-0.85, 0.02, 0.52], 'out'), ak(0.66, [-0.95, -0.04, 0.25], 'io'),
         { u: 1, ...GUARD }],
     // thrust: fist drawn back low, point tipped up; drive it out and up at the foe with the wrist on top
     // (forearm lies behind the fist, see drawArms), hold, recover
