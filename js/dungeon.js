@@ -31,7 +31,7 @@ const Dungeon = (() => {
   let enemies = [], props = [], pickups = [], floaters = [];
   let flow = null, flowTile = -1;
   const P = { x: 2, y: 2, a: 0, bob: 0, moving: false, hurt: 0, shake: 0, stepT: 0 };
-  const SW_DUR = 0.42, SW_HIT = 0.17;
+  const SW_DUR = 0.52, SW_HIT = 0.26;
   const sw = { t: -1, dir: 1, queued: false };
   let time = 0, horizon = H / 2, lookType = 0, lookDist = 99;
 
@@ -466,6 +466,7 @@ const Dungeon = (() => {
     }
 
     bctx.putImageData(img, 0, 0);
+    if (!town) drawArms(bctx, flick);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(buf, 0, 0, cw, ch);
     ctx.imageSmoothingEnabled = true;
@@ -480,39 +481,40 @@ const Dungeon = (() => {
     return { x: sx, y: horizon + (H / 2) / depth - z * H / depth, depth };
   }
 
-  function drawSword(ctx, cw, ch) {
-    const img = Art.sword, k = ch * 0.72 / 58, pvx = 8, pvy = 45;
-    const walk = P.moving ? Math.sin(P.bob) : 0;
-    const idle = [0.74 * cw + walk * 8, 0.97 * ch + Math.abs(walk) * 10, -0.32];
-    const poses = sw.dir === 1
-      ? [idle, [0.88 * cw, 0.86 * ch, 0.6], [0.2 * cw, 0.95 * ch, -1.75], idle]
-      : [idle, [0.3 * cw, 0.86 * ch, -1.2], [0.9 * cw, 0.97 * ch, 1.55], idle];
-    const keys = [0, 0.28, 0.56, 1];
-    const poseAt = u => {
-      let i = 0; while (i < 2 && u > keys[i + 1]) i++;
-      const t = smooth(clamp((u - keys[i]) / (keys[i + 1] - keys[i]), 0, 1));
-      return [lerp(poses[i][0], poses[i + 1][0], t), lerp(poses[i][1], poses[i + 1][1], t), lerp(poses[i][2], poses[i + 1][2], t)];
-    };
-    const u = sw.t >= 0 ? sw.t / SW_DUR : 0;
-    const [x, y, rot] = sw.t >= 0 ? poseAt(u) : idle;
-    // slash trail
-    if (sw.t >= 0 && u > 0.28 && u < 0.72) {
-      const pts = [], n = 10, u0 = Math.max(0.28, u - 0.12);
-      for (let i = 0; i <= n; i++) {
-        const [sx, sy, sr] = poseAt(lerp(u0, Math.min(u, 0.56), i / n));
-        const L = 46 * k, Lm = 33 * k;
-        pts.push([[sx + Math.sin(sr) * L, sy - Math.cos(sr) * L], [sx + Math.sin(sr) * Lm, sy - Math.cos(sr) * Lm]]);
-      }
-      const a = u < 0.56 ? 0.32 : 0.32 * (1 - (u - 0.56) / 0.16);
-      ctx.fillStyle = `rgba(235,245,255,${a})`;
-      ctx.beginPath(); ctx.moveTo(pts[0][0][0], pts[0][0][1]);
-      for (const p of pts) ctx.lineTo(p[0][0], p[0][1]);
-      for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][1][0], pts[i][1][1]);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(img, -pvx * k, -pvy * k, img.width * k, img.height * k);
-    ctx.restore();
+  // ---------- 3D sword + shield (see viewmodel.js) ----------
+  // Two alternating attacks, both driven out in front: an overhead chop, then a straight thrust.
+  const IDLE = { x: 0.25, y: -0.3, z: 0.66, pitch: 0.3, yaw: -0.15, roll: -0.2 };
+  const ATTACKS = {
+    1: { keys: [0, 0.38, 0.52, 0.68, 1], poses: [IDLE,
+      { x: 0.3, y: 0.0, z: 0.66, pitch: -0.3, yaw: -0.1, roll: 0.45 },       // raised high, blade back over the shoulder
+      { x: 0.13, y: -0.22, z: 0.6, pitch: 1.2, yaw: -0.1, roll: -0.62 },        // driven down and forward to the centre
+      { x: 0.11, y: -0.26, z: 0.6, pitch: 1.3, yaw: -0.1, roll: -0.72 },           // brief hold on the follow-through
+      IDLE] },
+    [-1]: { keys: [0, 0.36, 0.5, 0.66, 1], poses: [IDLE,
+      { x: 0.3, y: -0.31, z: 0.42, pitch: 1.3, yaw: -0.4, roll: 0.3 },             // pulled back, point aimed ahead
+      { x: 0.17, y: -0.22, z: 0.66, pitch: 1.32, yaw: -0.42, roll: 0.3 },         // lunge straight out
+      { x: 0.18, y: -0.23, z: 0.63, pitch: 1.32, yaw: -0.42, roll: 0.3 },
+      IDLE] },
+  };
+  const easeOut = t => 1 - (1 - t) ** 3;
+  function swordPose() {
+    if (sw.t < 0) return IDLE;
+    const A = ATTACKS[sw.dir], u = clamp(sw.t / SW_DUR, 0, 1);
+    let i = 0; while (i < A.keys.length - 2 && u > A.keys[i + 1]) i++;
+    let t = clamp((u - A.keys[i]) / (A.keys[i + 1] - A.keys[i]), 0, 1);
+    t = i === 1 ? easeOut(t) : smooth(t);                                     // the strike itself snaps out fast
+    const a = A.poses[i], b = A.poses[i + 1], o = {};
+    for (const k in a) o[k] = lerp(a[k], b[k], t);
+    return o;
+  }
+  function drawArms(g, flick) {
+    const walk = P.moving ? Math.sin(P.bob) : 0, bobX = walk * 0.018, bobY = -Math.abs(walk) * 0.025;
+    const s = swordPose(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
+    const brace = sw.t >= 0 ? Math.sin(Math.PI * clamp(u * 1.4, 0, 1)) : 0;    // shield tucks in while you strike
+    const sword = { ...s, s: 0.62, x: s.x + bobX, y: s.y + bobY };
+    const shield = { x: -0.4 - brace * 0.06 + bobX * 0.7, y: -0.24 - brace * 0.07 + bobY, z: 0.9, pitch: 0.12, yaw: -0.5 + brace * 0.15, roll: 0.1, s: 0.72 };
+    const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
+    Viewmodel.draw(g, W, H, [['shield', shield], ['sword', sword]], tint);
   }
 
   function drawOverlay(ctx, cw, ch, dirX, dirY) {
@@ -535,8 +537,6 @@ const Dungeon = (() => {
       ctx.fillStyle = f.color; ctx.fillText(f.text, p.x * sx, p.y * sy);
     }
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
-
-    if (mode === 'dungeon') drawSword(ctx, cw, ch);
 
     // crosshair
     ctx.fillStyle = 'rgba(255,240,200,0.6)'; ctx.fillRect(cw / 2 - 1, ch / 2 - 1, 3, 3);
@@ -605,5 +605,5 @@ const Dungeon = (() => {
     return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _sw: sw, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
 })();
