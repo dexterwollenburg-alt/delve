@@ -533,6 +533,7 @@ const Dungeon = (() => {
       tx = bx + 0.5 - e.x; ty = by + 0.5 - e.y;
       const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
     }
+    e.hx = tx; e.hy = ty;
     const sp = e.d.speed * dt * (e.chill > 0 ? 0.45 : 1);
     tryMove(e, e.x + tx * sp, e.y + ty * sp, e.r);
     e.anim += dt * e.d.speed * 2.4;
@@ -706,16 +707,35 @@ const Dungeon = (() => {
   let FOGK = 0.125;
   const fogF = d => clamp(1.18 - d * FOGK, 0, 1);
 
-  const step = (v, k) => Array.isArray(v) ? v[Math.min(v.length - 1, Math.max(0, Math.floor(k * v.length)))] : v;
-  function enemyFrame(e) {
-    const a = Art.enemies[e.art || e.type];
-    switch (e.state) {
-      case 'dead': return a.dead[e.deadT < 0.22 ? 0 : 1];
-      case 'windup': return step(a.windup, e.t / e.d.windup);
-      case 'strike': return step(a.strike, e.t / e.d.strike);
-      case 'recover': return e.t < 0.12 && Array.isArray(a.strike) ? a.strike[a.strike.length - 1] : a.idle;
-      default: return a.walk[Math.floor(e.anim * 2) % a.walk.length];
+  // Monsters are 3D models (models.js). Pose comes from what each is doing; it turns to face where it's going,
+  // or you when it attacks.
+  const smooth = k => k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
+  function poseOf(e) {
+    const st = { t: time + e.seed * 10, ph: e.anim * Math.PI, wind: 0, hit: 0, dead: 0, mv: e.state === 'chase' ? 1 : 0, seed: e.seed };
+    if (e.state === 'windup') st.wind = smooth(e.t / e.d.windup);
+    else if (e.state === 'strike') { st.hit = Math.min(1, e.t / e.d.strike * 2.5); st.wind = 1 - st.hit; }
+    else if (e.state === 'recover') st.hit = 1 - smooth(e.t / e.d.recover);
+    else if (e.state === 'dead') st.dead = Math.min(1, e.deadT / 0.5);
+    return st;
+  }
+  let lastMT = 0;
+  function drawModels(dirX, dirY, plX, plY, flick) {
+    const dt = clamp(time - lastMT, 0, 0.1), items = []; lastMT = time;
+    for (const e of enemies) {
+      if (e.seed == null) e.seed = Math.random();
+      if (e.face == null) e.face = Math.atan2(P.y - e.y, P.x - e.x) + (e.seed - 0.5) * 2;
+      let want = null;
+      if (e.state === 'windup' || e.state === 'strike' || e.state === 'recover') want = Math.atan2(P.y - e.y, P.x - e.x);
+      else if (e.state === 'chase' && e.hx != null) want = Math.atan2(e.hy, e.hx);
+      if (want != null) { const df = Math.atan2(Math.sin(want - e.face), Math.cos(want - e.face)); e.face += df * Math.min(1, dt * 9); }
+      e.proj = null;
+      const dx = e.x - P.x, dy = e.y - P.y, dep = dirX * dx + dirY * dy;
+      if (dep < -1.5 || dx * dx + dy * dy > 110) continue;
+      const V = Models.variant(e.art || e.type), fly = e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0;
+      items.push({ e, kind: V.base, tint: V.tint, crown: V.crown, x: e.x, y: e.y, z0: e.z, z: e.z + fly, s: e.d.h, face: e.face, st: poseOf(e), flash: e.hurt > 0.06, minFog: e.boss ? 0.45 : 0, dep });
     }
+    items.sort((a, b) => b.dep - a.dep);
+    Models.draw(items, { W, H, horizon, px, dbuf, ox: P.x, oy: P.y, oz: P.ez, dirX, dirY, plX, plY, FOV, fogF, flick, tint: TINT });
   }
 
 
@@ -871,7 +891,7 @@ const Dungeon = (() => {
     const sky = TT.sky, SKYW = TT.SKYW, SKYH = TT.SKYH;
     const skyBase = P.a / (Math.PI * 2) * SKYW;
 
-    if (!town) { castDungeon(dirX, dirY, plX, plY, flick); drawBoxes(dirX, dirY, plX, plY, flick); }
+    if (!town) { castDungeon(dirX, dirY, plX, plY, flick); drawBoxes(dirX, dirY, plX, plY, flick); drawModels(dirX, dirY, plX, plY, flick); }
     // town: flat floor + sky, two-storey walls
     if (town) for (let y = 0; y < H; y++) {
       const p = y - horizon, row = y * W;
@@ -953,9 +973,8 @@ const Dungeon = (() => {
 
     // sprites
     const list = [];
-    for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0, flash: e.hurt > 0.06, ref: e });
     for (const b of bolts) { const h = b.mine ? 0.16 : 0.3; list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h, z: 0, az: b.z - h / 2, bright: true }); }
-    for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * 0.06, y: e.y - dirY * 0.06, f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
+    for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * (e.r + 0.08), y: e.y - dirY * (e.r + 0.08), f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0 });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt, bright: !!t.bright });
@@ -1256,5 +1275,5 @@ const Dungeon = (() => {
     return !!lookThing || (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE));
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _things: () => things, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _things: () => things, _make: (t, x, y, s) => makeEnemy(t, x, y, s), _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();
