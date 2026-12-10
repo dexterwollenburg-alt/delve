@@ -15,16 +15,39 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #pauseBtn { position: fixed; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 8px; border: 1px solid #6d5530;
+    background: rgba(14,11,9,0.78); color: #e8cf8a; font: bold 18px Georgia, serif; letter-spacing: 2px; padding: 0; cursor: pointer; z-index: 5; }
+  #pause { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.6); z-index: 10; }
+  #pause.open { display: flex; }
+  #pause .box { background: #14100c; border: 2px solid #6d5530; box-shadow: 0 0 0 4px #0a0806, 0 10px 40px #000; padding: 18px 26px 14px;
+    min-width: 260px; text-align: center; font-family: Georgia, serif; color: #c8bfae; max-height: 92vh; overflow: auto; }
+  #pause h2 { margin: 0 0 4px; color: #d8b25a; letter-spacing: 6px; font-size: 26px; }
+  #pause .where { font-style: italic; font-size: 14px; margin-bottom: 14px; color: #9a9080; }
+  #pause button.m { display: block; width: 100%; margin: 8px 0; padding: 11px 0; font: bold 16px Georgia, serif; color: #f0dca0;
+    background: #2a2016; border: 1px solid #8a6c38; border-radius: 4px; cursor: pointer; }
+  #pause button.m:active { background: #4a3520; }
+  #pause button.m:disabled { opacity: 0.6; }
+  #pause .msg { min-height: 18px; font-size: 13px; color: #d8b25a; margin-top: 6px; }
+  #pause .ver { font-size: 12px; color: #6f675c; margin-top: 6px; }
 </style>
 </head>
 <body>
 <canvas id="screen"></canvas>
-<script src="js/util.js?v=1"></script>
-<script src="js/sfx.js?v=1"></script>
-<script src="js/art.js?v=1"></script>
-<script src="js/overworld.js?v=1"></script>
-<script src="js/dungeon.js?v=1"></script>
-<script src="js/main.js?v=1"></script>
+<button id="pauseBtn" aria-label="Pause">II</button>
+<div id="pause"><div class="box">
+  <h2>PAUSED</h2><div class="where" id="pWhere"></div>
+  <button class="m" id="pResume">Resume</button>
+  <button class="m" id="pSound">Sound: on</button>
+  <button class="m" id="pUpdate">Check for update</button>
+  <div class="msg" id="pMsg"></div>
+  <div class="ver" id="pVer"></div>
+</div></div>
+<script src="js/util.js?v=2"></script>
+<script src="js/sfx.js?v=2"></script>
+<script src="js/art.js?v=2"></script>
+<script src="js/overworld.js?v=2"></script>
+<script src="js/dungeon.js?v=2"></script>
+<script src="js/main.js?v=2"></script>
 <script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

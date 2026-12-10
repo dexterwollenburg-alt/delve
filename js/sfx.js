@@ -3,6 +3,7 @@
 const Sfx = (() => {
   let ac = null;
   function ctx() {
+    if (Sfx.muted) return null;
     if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
     if (ac.state === 'suspended') ac.resume();
     return ac;
@@ -38,3 +39,4 @@ const Sfx = (() => {
     step: () => noise(0.05, 200, 1, 0.08),
   };
 })();
+Sfx.muted = localStorage.getItem('delve.muted') === '1';

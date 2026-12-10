@@ -181,6 +181,52 @@ function drawRotateHint() {
   return true;
 }
 
+// ---------- Pause menu & updates ----------
+// Esc, the II button, leaving the mouse lock, or switching away from the app all pause the game.
+const $ = id => document.getElementById(id);
+Game.paused = false;
+function pauseGame() {
+  if (Game.paused) return;
+  Game.paused = true; Game.pausedAt = performance.now(); input.keys = {}; touch.stick = touch.look = null; touch.attackHeld = null;
+  $('pWhere').textContent = Game.scene === 'dungeon' ? `${Game.dungeonName} — level ${Dungeon.level}` : 'Greenwatch Vale';
+  $('pMsg').textContent = '';
+  $('pause').classList.add('open');
+  releaseMouse();
+}
+function resumeGame() {
+  if (!Game.paused) return;
+  Game.paused = false; $('pause').classList.remove('open');
+  last = performance.now();
+  if (Game.scene === 'dungeon' && !touch.on) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { /* not available */ } }
+}
+$('pauseBtn').addEventListener('click', e => { e.stopPropagation(); Sfx.unlock(); Game.paused ? resumeGame() : pauseGame(); });
+$('pResume').addEventListener('click', resumeGame);
+function soundLabel() { $('pSound').textContent = 'Sound: ' + (Sfx.muted ? 'off' : 'on'); }
+$('pSound').addEventListener('click', () => { Sfx.muted = !Sfx.muted; localStorage.setItem('delve.muted', Sfx.muted ? '1' : '0'); soundLabel(); });
+soundLabel();
+window.addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (!Game.paused) pauseGame(); else if (performance.now() - Game.pausedAt > 350) resumeGame(); } });
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && Game.scene === 'dungeon' && !Game.trans && !Game.paused) pauseGame(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+
+// compare version.json on the server with the one this copy started with
+let BUILD = {};
+fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => { BUILD = v; $('pVer').textContent = `Build ${v.build} · ${v.date}`; }).catch(() => {});
+$('pUpdate').addEventListener('click', async () => {
+  const btn = $('pUpdate'), msg = $('pMsg');
+  btn.disabled = true; btn.textContent = 'Checking…'; msg.textContent = '';
+  try {
+    const v = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json());
+    if (v.build && v.build !== BUILD.build) {
+      msg.textContent = `Build ${v.build} found${v.note ? ': ' + v.note : ''}. Updating…`;
+      if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+      setTimeout(() => location.reload(), 900);
+      return;
+    }
+    msg.textContent = `You have the newest version (build ${BUILD.build || '?'}).`;
+  } catch (e) { msg.textContent = 'Could not reach GitHub. Check your connection and try again.'; }
+  btn.disabled = false; btn.textContent = 'Check for update';
+});
+
 // ---------- Transitions & level cards ----------
 const OUT = 0.35, IN = 0.45;
 function updateTrans(dt) {
@@ -224,13 +270,12 @@ function frame(now) {
   input.attack = input.clicks.length > 0 || !!input.pressed.Space;
   if (touch.attackHeld != null) input.attack = true;   // hold SWING to keep swinging
   readStick();
-  const inp = busy ? null : input;
+  const inp = busy || Game.paused ? null : input;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (drawRotateHint()) { input.pressed = {}; input.clicks = []; input.mouseDX = 0; requestAnimationFrame(frame); return; }
-  if (Game.scene === 'overworld') { Overworld.update(dt, inp, cw, ch); Overworld.render(ctx, cw, ch); }
-  else { Dungeon.update(dt, inp); Dungeon.render(ctx, cw, ch); }
-  drawTouchControls();
-  updateTrans(dt);
+  if (Game.scene === 'overworld') { if (!Game.paused) Overworld.update(dt, inp, cw, ch); Overworld.render(ctx, cw, ch); }
+  else { if (!Game.paused) Dungeon.update(dt, inp); Dungeon.render(ctx, cw, ch); }
+  if (!Game.paused) { drawTouchControls(); updateTrans(dt); }
   drawTrans();
   input.pressed = {}; input.clicks = []; input.mouseDX = 0;
   requestAnimationFrame(frame);

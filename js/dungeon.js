@@ -488,7 +488,7 @@ const Dungeon = (() => {
   }
 
   function drawMinimap(ctx, cw) {
-    const s = window.innerHeight < 500 ? 2.5 : 4, w = MW * s, h = MH * s, x0 = cw - w - 16, y0 = 16;
+    const s = window.innerHeight < 500 ? 2.5 : 4, w = MW * s, h = MH * s, x0 = cw - w - 68, y0 = 16;
     ctx.fillStyle = 'rgba(10,8,6,0.75)'; ctx.fillRect(x0 - 6, y0 - 6, w + 12, h + 12);
     ctx.strokeStyle = '#6d5530'; ctx.strokeRect(x0 - 5.5, y0 - 5.5, w + 11, h + 11);
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
