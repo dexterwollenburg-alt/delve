@@ -7,7 +7,7 @@ const Quests = (() => {
   let offers = [], active = [], done = 0;
   // monster hunts open up as you go deeper: 'from' is the first level they live on
   const HUNTS = [
-    { target: 'slug', name: 'Mire Slugs', from: 1, per: 7, text: 'They foul the wells and eat the seed grain. Clear them out of the crypt.' },
+    { target: 'slug', name: 'Mire Slugs', from: 1, per: 7, text: 'They foul the wells and eat the seed grain. Clear them out of the Labyrinth.' },
     { target: 'skeleton', name: 'Bone Rattlers', from: 1, per: 11, text: 'The dead walk below Mossgate. Put them back to rest.' },
     { target: 'rat', name: 'Gnawers', from: 1, per: 6, text: 'Rats the size of dogs are coming up through the cellars. Thin them out.' },
     { target: 'bat', name: 'Gloom Bats', from: 6, per: 9, text: 'Bats from the deep cistern foul the bell tower every night.' },
@@ -30,7 +30,7 @@ const Quests = (() => {
       const top = Math.max(5, Math.floor(reach / 5) * 5), lvl = 5 * (1 + ((Math.random() * (top / 5)) | 0)), boss = lvl % 10 === 0;
       const name = Dungeon.guardianName(lvl);
       return { kind: 'guardian', n: 1, have: 0, level: lvl, reward: boss ? 80 + lvl * 12 : 40 + lvl * 8, by,
-        title: `Slay ${name.replace(/^The /, 'the ')}`, text: `${name} rules level ${lvl} of the crypt. ${boss ? 'A king\'s ransom for its head.' : 'It guards the stair down. Break its hold.'}` };
+        title: `Slay ${name.replace(/^The /, 'the ')}`, text: `${name} rules level ${lvl} of the Labyrinth. ${boss ? 'A king\'s ransom for its head.' : 'It guards the stair down. Break its hold.'}` };
     }
     // clear a whole region
     const areas = AREAS.filter(a => a.from <= reach);
@@ -41,7 +41,7 @@ const Quests = (() => {
     }
     if (r < 0.5) {
       const lvl = Math.min(deepest + 1 + ((Math.random() * 3) | 0), 2 + Math.floor(step / 2) + deepest);
-      return { kind: 'depth', n: Math.max(2, lvl), have: 0, reward: Math.max(2, lvl) * 28, by, title: `Reach level ${Math.max(2, lvl)} of the crypt`, text: 'Someone must chart how deep the crypt goes. Bring back word.' };
+      return { kind: 'depth', n: Math.max(2, lvl), have: 0, reward: Math.max(2, lvl) * 28, by, title: `Reach level ${Math.max(2, lvl)} of the Labyrinth`, text: 'The Labyrinth has no bottom, but someone must chart how far it goes. Bring back word.' };
     }
     const k = pick(HUNTS.filter(h => h.from <= reach)), n = 3 + ((Math.random() * 3) | 0) + Math.min(6, step);
     return { kind: 'kill', target: k.target, n, have: 0, reward: Math.round(n * k.per * (1 + step * 0.1)), by, title: `Cull ${n} ${k.name}`, text: k.text };
@@ -71,7 +71,8 @@ const Quests = (() => {
   function turnIn(i) { const q = active[i]; if (!q || q.have < q.n) return 0; active.splice(i, 1); done++; return q.reward; }
   function abandon(i) { active.splice(i, 1); }
   function save() { return { offers, active, done, deepest }; }
-  function load(d) { if (!d) return; offers = d.offers || []; active = d.active || []; done = d.done || 0; deepest = d.deepest || 1; }
+  function load(d) { if (!d) return; offers = d.offers || []; active = d.active || []; done = d.done || 0; deepest = d.deepest || 1;
+    for (const q of [...offers, ...active]) for (const k of ['title', 'text']) if (q[k]) q[k] = q[k].replace(/Mossgate Crypt|Mossgate|the crypt/g, 'the Labyrinth').replace(/crypt/g, 'Labyrinth'); }
   fill();
   return { MAX_ACTIVE, onKill, onKillAt, onDepth, accept, turnIn, abandon, save, load, fill: () => fill(),
     get offers() { return offers; }, get active() { return active; }, get done() { return done; } };
@@ -215,7 +216,7 @@ const Town = (() => {
       const lv = P().weapon, cost = Gear.HONE_COST[lv];
       const opts = [['Show me your weapons', () => shop(t, 'melee')]];
       if (cost != null) opts.push([`Hone all my weapons to +${(lv + 1) * 2} damage (${cost} gold)`, () => { if (pay(cost)) { P().weapon++; talk.smith(t, `<i>Clang. Clang. Hiss.</i> There. Every edge you carry will bite deeper now.`); } else talk.smith(t, `That's ${cost} gold, friend. Come back with a heavier purse.`); }, P().gold < cost]);
-      opts.push(['What can you tell me about the crypt?', () => talk.smith(t, `Mossgate was a tomb for the old lords. The deeper levels are colder, and the dead down there hit harder. Bring a sharp blade.`)]);
+      opts.push(['What can you tell me about the Labyrinth?', () => talk.smith(t, `Nobody remembers who dug it. The halls are never the same twice, and it just keeps going down. Every few floors you'll find a waystone. Touch one and it'll carry you home, and the gate will send you back to it later.`)]);
       opts.push(bye);
       show(t, msg || `Torvald wipes soot from his brow. "Swords, axes, maces, polearms. If it cuts or crushes, I've forged it." <span class="dim">Your weapons are honed ${lv ? 'to +' + lv * 2 : 'not at all'}.</span>`, opts);
     },
@@ -239,7 +240,7 @@ const Town = (() => {
       const full = P().potions >= Game.POTION_MAX;
       show(t, msg || `"Red draughts, freshly brewed. Drink one in the dark when things go badly." You carry ${P().potions} of ${Game.POTION_MAX}. <br><span class="dim">Drink with Q, or the POTION button on a phone. Each heals ${Game.POTION_HEAL}.</span>`, [
         [`Buy a healing potion (${POTION_COST} gold)`, () => { if (pay(POTION_COST)) { P().potions++; talk.alchemist(t, `A fine choice. That's ${P().potions} in your bag.`); } else talk.alchemist(t, `${POTION_COST} gold a bottle, I'm afraid.`); }, full || P().gold < POTION_COST],
-        ['Why do the slugs come up from the crypt?', () => talk.alchemist(t, `Something below is rotting, and the slugs feed on it. Bring me a cure for that, and I'd make you rich. Until then, keep them off the farms.`)],
+        ['Why do the slugs come up from the Labyrinth?', () => talk.alchemist(t, `Something below is rotting, and the slugs feed on it. Bring me a cure for that, and I'd make you rich. Until then, keep them off the farms.`)],
         bye,
       ]);
     },
@@ -247,18 +248,18 @@ const Town = (() => {
       const hurt = P().hp < P().maxHp;
       show(t, msg || `"Welcome to the Tipsy Wren! A hot meal and a bed will set you right."`, [
         [`Eat and rest, heal fully (${REST_COST} gold)`, () => { if (pay(REST_COST)) { P().hp = P().maxHp; Sfx.potion(); talk.innkeep(t, `You sleep like the dead, and wake feeling yourself again.`); } else talk.innkeep(t, `${REST_COST} gold for the room, dear.`); }, !hurt || P().gold < REST_COST],
-        ['Heard any rumours?', () => talk.innkeep(t, [`They say the crypt has no bottom, just stairs going down forever.`, `Hollis at the gate swears he saw a skeleton wearing a crown.`, `Ysolde pays well for anything strange from below. Or she would, if she had the coin.`][(Math.random() * 3) | 0])],
+        ['Heard any rumours?', () => talk.innkeep(t, [`They say a man once walked down a hundred stairs in the Labyrinth and never found the floor.`, `Hollis at the gate swears he saw a skeleton wearing a crown.`, `Ysolde pays well for anything strange from below. Or she would, if she had the coin.`][(Math.random() * 3) | 0])],
         bye,
       ]);
     },
     guard(t, msg) {
-      show(t, msg || `"Brackenford's gate is open in daylight. Mind the road east, it runs to Mossgate Crypt."`, [
+      show(t, msg || `"Brackenford's gate is open in daylight. Mind the road east, it runs to the Labyrinth."`, [
         ['How do I get stronger?', () => talk.guard(t, `Gold. Torvald sharpens blades, Brannoc sells armour, Ysolde sells potions. The job board pays for the dirty work.`)],
         ['Where do I leave?', () => talk.guard(t, `The gate's right behind me. Walk up to it and use it.`)],
         bye,
       ]);
     },
-    farmer(t) { show(t, [`"Slugs ate my whole turnip patch. All of it! If you're going down there, squash a few for me."`, `"Lovely day, isn't it? Shame about the crypt."`][(Math.random() * 2) | 0], [bye]); },
+    farmer(t) { show(t, [`"Slugs ate my whole turnip patch. All of it! If you're going down there, squash a few for me."`, `"Lovely day, isn't it? Shame about that hole in the hill."`][(Math.random() * 2) | 0], [bye]); },
     maid(t) { show(t, [`"Marta's stew is the best in the vale. Don't tell her I said so."`, `"Have you seen the job board? Somebody's always wanting something killed."`][(Math.random() * 2) | 0], [bye]); },
     well(t) { show(t, `Cool, dark water. You drink a little. <span class="dim">(Nothing happens. It's just a well.)</span>`, [['Leave it', () => close()]]); },
     board(t, msg) {
@@ -279,6 +280,22 @@ const Town = (() => {
       show(t, html, opts);
     },
   };
+  // waystones: in the Labyrinth they send you home; at the gate they send you down to a level you've reached
+  function waystone(at) {
+    const ws = { name: at === 'gate' ? 'The Labyrinth Gate' : 'Waystone' };
+    const cps = (Game.player.checkpoints || []).slice(-7);
+    if (at === 'gate') {
+      show(ws, `Under the archway a ring of waystones hums, one for every floor you have attuned. Step onto one and it will carry you down.`, [
+        ['Level 1 <span class="dim">· the Moss Halls, from the top</span>', () => { close(); Game.enterDungeonAt(1); }],
+        ...cps.map(n => [`Level ${n} <span class="dim">· ${Dungeon.biomeName(n)}</span>`, () => { close(); Game.enterDungeonAt(n); }]),
+        ['Not yet', () => close()]]);
+      return;
+    }
+    show(ws, `The stone is warm and its runes pulse with light. It knows you now: the gate can send you straight back to level ${Dungeon.level}.<br><span class="dim">Monsters keep clear of a waystone.</span>`, [
+      ['Return to Brackenford', () => { close(); Game.waystoneHome(); }],
+      ['Climb to the Labyrinth gate', () => { close(); Game.surface(); }],
+      ['Stay and keep going', () => close()]]);
+  }
   function interact(t) { Sfx.unlock(); (talk[t.id] || talk[t.kind] || (() => {}))(t); }
-  return { build, interact, close, pack, get talking() { return talking; } };
+  return { build, interact, close, pack, waystone, get talking() { return talking; } };
 })();

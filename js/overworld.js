@@ -47,7 +47,7 @@ const Overworld = (() => {
       tiles[i] = t;
       if (t === WATER) block[i] = 1;
     }
-    objs.push({ type: 'crypt', x: CRYPT.x, y: CRYPT.y, depth: CRYPT.x + CRYPT.y + 2, label: 'Mossgate Crypt', hint: 'Click to enter' });
+    objs.push({ type: 'crypt', x: CRYPT.x, y: CRYPT.y, depth: CRYPT.x + CRYPT.y + 2, label: 'The Endless Labyrinth', hint: 'Click to enter · it has no bottom' });
     for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) block[(CRYPT.y + dy) * N + CRYPT.x + dx] = 1;
     objs.push({ type: 'town', x: TOWN.x, y: TOWN.y, depth: TOWN.x + TOWN.y + 3, label: 'Brackenford', hint: 'Market town · shops and a job board' });
     for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) block[(TOWN.y + dy) * N + TOWN.x + dx] = 1;
@@ -55,7 +55,7 @@ const Overworld = (() => {
     block[24 * N + 20] = 1;
     objs.push({ type: 'camp', x: CAMP.x, y: CAMP.y, depth: CAMP.x + CAMP.y + 1, label: 'Campfire', hint: 'You respawn here' });
     block[CAMP.y * N + CAMP.x] = 1;
-    objs.push({ type: 'sign', x: 24, y: 11, depth: 36, label: 'Weathered sign', hint: '"Mossgate Crypt. Turn back, traveller."' });
+    objs.push({ type: 'sign', x: 24, y: 11, depth: 36, label: 'Weathered sign', hint: '"The Endless Labyrinth. No one has found the bottom."' });
     block[11 * N + 24] = 1;
 
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -494,7 +494,7 @@ const Overworld = (() => {
     // HUD
     Game.drawPanel(ctx, 16, 16, 330, 54);
     ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText('Greenwatch Vale', 30, 39);
-    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText(Game.touch.on ? 'Tap to walk. Tap the town or the crypt to go in.' : 'Click to walk. Click the town or the crypt to go in.', 30, 58);
+    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText(Game.touch.on ? 'Tap to walk. Tap the town or the Labyrinth to go in.' : 'Click to walk. Click the town or the Labyrinth to go in.', 30, 58);
     Game.drawStats(ctx, cw, ch);
     Game.drawQuests(ctx, cw, ch);
   }

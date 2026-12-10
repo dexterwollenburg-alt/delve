@@ -332,6 +332,18 @@ const Art = (() => {
     p.rect(10, 12, 4, 2, '#fff0a0');
     return p.frame();
   }
+  // a tall standing stone with glowing runes that pulse upward
+  function waystone(k) {
+    const p = new Painter(24, 40), S = '#5a5e66', SD = '#3a3d44', SL = '#7c818a', G = '#7ad8ff', GL = '#d8f6ff';
+    p.ellipse(12, 37, 9, 2.6, '#2a2c30');
+    p.rect(6, 8, 12, 30, S); p.rect(7, 5, 10, 4, S); p.rect(9, 3, 6, 3, S);
+    p.rect(6, 8, 2, 30, SL); p.rect(16, 8, 2, 30, SD); p.rect(7, 5, 2, 4, SL);
+    p.rect(5, 35, 14, 3, SD);
+    const runes = [[11, 9, 2, 3], [10, 14, 4, 1], [12, 15, 1, 3], [10, 20, 1, 3], [13, 20, 1, 3], [10, 26, 4, 1], [11, 27, 2, 3]];
+    runes.forEach(([x, y, w, h], i) => p.rect(x, y, w, h, (i + k * 2) % 7 < 2 ? GL : G));
+    p.px(12, 1 + (k & 1), GL); p.px(9 - (k & 1), 2, G); p.px(15 + (k & 1), 2, G);
+    return p.frame();
+  }
   function gold() {
     const p = new Painter(16, 16), G = '#e8b830', GD = '#a87818', GL = '#fff0a0';
     [[5, 13], [10, 13], [7.5, 11], [12, 11.5], [4, 10.5]].forEach(([x, y]) => { p.ellipse(x, y, 3, 1.6, GD); p.ellipse(x, y - 0.6, 2.6, 1.2, G); p.px(Math.round(x) - 1, Math.round(y) - 1, GL); });
@@ -765,6 +777,7 @@ const Art = (() => {
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
     brazier: [brazier(0), brazier(1), brazier(2)],
+    waystone: [waystone(0), waystone(1), waystone(2), waystone(3)],
     gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)], arrow: [arrowTail(0), arrowTail(1)] },
     sword: sword(),
     hero,

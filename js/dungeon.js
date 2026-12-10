@@ -34,7 +34,7 @@ const Dungeon = (() => {
   // Every 5 levels the dungeon changes biome (and loops round after 25, tougher each time).
   // Level 5, 15, 25... has a mini boss guarding the stairs; level 10, 20, 30... is a boss arena.
   const BIOMES = [
-    { key: 'crypt', name: 'Mossgate Crypt', tint: [1, 0.92, 0.8], roster: { slug: 3, skeleton: 3, rat: 2 },
+    { key: 'crypt', name: 'Moss Halls', tint: [1, 0.92, 0.8], roster: { slug: 3, skeleton: 3, rat: 2 },
       mini: { base: 'slug', name: 'The Grubmother', art: 'slug_m', scale: 1.8, hp: 6 },
       boss: { base: 'skeleton', name: 'The Bone King', art: 'skeleton_b', scale: 1.7, hp: 9, summon: { type: 'skeleton', n: 2 } } },
     { key: 'cistern', name: 'Drowned Cistern', tint: [0.8, 0.92, 1], roster: { rat: 3, husk: 2, bat: 2, slug: 1 },
@@ -51,7 +51,7 @@ const Dungeon = (() => {
       boss: { base: 'wraith', name: 'The Frost Queen', art: 'wraith_b', scale: 1.9, hp: 10, summon: { type: 'wraith', n: 2 }, ranged: { min: 1.8, max: 9, cool: 2.6, n: 3, dmg: [3, 5], kind: 'ice' } } },
   ];
   const biomeOf = n => BIOMES[((n - 1) / 5 | 0) % BIOMES.length];
-  const isBossLevel = n => n % 10 === 0, isMiniLevel = n => n % 10 === 5;
+  const isBossLevel = n => n % 10 === 0, isMiniLevel = n => n % 10 === 5, isWayLevel = n => n > 1 && n % 5 === 1;
   let biome = BIOMES[0], WT = [null], TINT = BIOMES[0].tint, bossRef = null, bolts = [];
   function setBiome(n) {
     biome = biomeOf(n); TINT = biome.tint; FOGK = isBossLevel(n) ? 0.085 : 0.125;
@@ -61,8 +61,8 @@ const Dungeon = (() => {
   function cardFor(n) {
     const b = biomeOf(n);
     if (isBossLevel(n)) return { title: 'LEVEL ' + n + ' — BOSS', sub: b.boss.name + ' waits in the ' + b.name };
-    if (isMiniLevel(n)) return { title: 'DUNGEON LEVEL ' + n, sub: b.name + ' · something large guards the stairs' };
-    return { title: 'DUNGEON LEVEL ' + n, sub: (n % 5 === 1 && n > 1 ? 'You enter the ' : '') + b.name };
+    if (isMiniLevel(n)) return { title: 'LABYRINTH · LEVEL ' + n, sub: b.name + ' · something large guards the stairs' };
+    return { title: 'LABYRINTH · LEVEL ' + n, sub: (n % 5 === 1 && n > 1 ? 'You enter the ' + b.name + ' · a waystone hums nearby' : b.name) };
   }
 
   let map, MW = 0, MH = 0, explored, rooms, level = 1, rng;
@@ -136,6 +136,15 @@ const Dungeon = (() => {
       for (let k = 0; k < 60 && (map[tileOf(bx, by)] !== 0 || solidAt(bx, by, 0.45)); k++) { bx = r.x + 1 + rng() * (r.w - 2); by = r.y + 1 + rng() * (r.h - 2); }
       bossRef = makeBoss(spec, bx, by, isBossLevel(lvl));
       enemies.push(bossRef);
+    }
+    // every floor just past a guardian is a safe landing with a waystone: home and back again
+    if (isWayLevel(lvl)) {
+      const r = rooms[0];
+      let wx = P.x + Math.cos(P.a) * 1.6, wy = P.y + Math.sin(P.a) * 1.6;
+      for (let k = 0; k < 80 && (map[tileOf(wx, wy)] !== 0 || solidAt(wx, wy, 0.35) || Math.hypot(wx - P.x, wy - P.y) < 1.2); k++) { wx = r.x + 0.8 + rng() * (r.w - 1.6); wy = r.y + 0.8 + rng() * (r.h - 1.6); }
+      things.push({ kind: 'waystone', x: wx, y: wy, h: 0.95, r: 0.32, name: 'Waystone', prompt: 'Touch the waystone', dot: '#7ad8ff', bright: true,
+        frame: tm => Art.waystone[Math.floor(tm * 4) % 4], use: () => Town.waystone('deep') });
+      enemies = enemies.filter(e => e.boss || Math.hypot(e.x - P.x, e.y - P.y) > 9);
     }
     flowTile = -1;
   }
@@ -497,6 +506,7 @@ const Dungeon = (() => {
   }
 
   function updateEnemies(dt) {
+    const safe = things.some(t => t.kind === 'waystone' && Math.hypot(t.x - P.x, t.y - P.y) < 3.2);   // monsters won't come near a waystone
     for (const e of enemies) {
       if (e.state === 'dead') { e.deadT += dt; e.hurt = Math.max(0, e.hurt - dt); continue; }
       e.hurt = Math.max(0, e.hurt - dt); e.showHp = Math.max(0, e.showHp - dt); e.t += dt;
@@ -508,10 +518,11 @@ const Dungeon = (() => {
       switch (e.state) {
         case 'idle':
           e.anim += dt * 0.6;
-          if (d < (e.boss ? 11 : 8) && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
+          if (!safe && d < (e.boss ? 11 : 8) && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'chase'; e.t = 0; }
           break;
         case 'chase':
-          if (d <= reachE) { e.state = 'windup'; e.t = 0; e.shoot = false; }
+          if (safe && !e.boss) e.state = 'idle';
+          else if (d <= reachE) { e.state = 'windup'; e.t = 0; e.shoot = false; }
           else if (rg && e.cool <= 0 && d >= rg.min && d <= rg.max && hasLOS(e.x, e.y, P.x, P.y)) { e.state = 'windup'; e.t = 0; e.shoot = true; }
           else if (d > 18 && !e.boss) e.state = 'idle';
           else stepToward(e, dt);
@@ -546,6 +557,7 @@ const Dungeon = (() => {
     mode = 'dungeon'; things = []; lookThing = null;
     Gear.ensure(); generate(n); sw.t = -1; sw.queued = false; rb.phase = 'idle'; rb.loaded = true; eq.sword = Game.player.swordOn ? 1 : 0; eq.shield = shieldWanted() ? 1 : 0; P.hurt = 0; P.shake = 0; time = 0;
     Quests.onDepth(n);
+    if (isWayLevel(n)) Game.attune(n);
   }
   function startTown(at) {
     mode = 'town'; lookThing = null;
@@ -624,6 +636,7 @@ const Dungeon = (() => {
     }
     // doors
     if (input.pressed.KeyE && canUse()) {
+      if (lookThing && lookThing.use) { lookThing.use(); return; }
       if (lookType === EXIT) { if (bossAlive()) { P.shake = 0.15; Sfx.hurt(); } else Game.descend(level + 1); return; }
       if (lookType === ENTRANCE) { Game.surface(); return; }
     }
@@ -854,7 +867,7 @@ const Dungeon = (() => {
     for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * 0.06, y: e.y - dirY * 0.06, f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
-    for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt });
+    for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt, bright: !!t.bright });
     for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : s.az != null ? s.az : floorAt(s.x, s.y); }
     const eyeZ = town ? 0.5 : P.ez;
     list.sort((a, b) => b.depth - a.depth);
@@ -1096,8 +1109,8 @@ const Dungeon = (() => {
     // door prompt
     if (canUse() && !Game.dialog) {
       const key = Game.touch.on ? 'USE' : '[E]';
-      const t = mode === 'town' ? `${key}  ${lookThing ? lookThing.prompt : 'Leave Brackenford'}`
-        : lookType === EXIT ? (bossAlive() ? `Sealed while ${bossRef.d.name} lives` : `${key}  Descend to level ${level + 1}`) : `${key}  Climb back to the surface`;
+      const t = mode === 'town' || lookThing ? `${key}  ${lookThing ? lookThing.prompt : 'Leave Brackenford'}`
+        : lookType === EXIT ? (bossAlive() ? `Sealed while ${bossRef.d.name} lives` : `${key}  Descend to level ${level + 1}`) : `${key}  Climb back to the Labyrinth gate`;
       ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
       const w = ctx.measureText(t).width + 30;
       Game.drawPanel(ctx, cw / 2 - w / 2, ch * 0.62, w, 36);
@@ -1148,8 +1161,8 @@ const Dungeon = (() => {
   const bossAlive = () => !!(bossRef && bossRef.state !== 'dead');
   function canUse() {
     if (mode === 'town') return !!lookThing || (lookDist < 1.5 && lookType === GATE);
-    return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
+    return !!lookThing || (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE));
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();

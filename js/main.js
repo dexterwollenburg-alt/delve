@@ -10,7 +10,7 @@ const Game = {
   POTION_MAX: 5, POTION_HEAL: 15,
   scene: 'overworld',
   trans: null,
-  dungeonName: 'Mossgate Crypt',
+  dungeonName: 'The Endless Labyrinth',
 
   enterTown() {
     this.startTransition(() => { this.scene = 'town'; Dungeon.startTown(); },
@@ -72,9 +72,27 @@ const Game = {
     } catch (e) { /* ignore a broken save */ }
   },
 
+  // the Labyrinth gate: level 1, or any waystone you have attuned further down
   enterDungeon() {
-    this.startTransition(() => { this.scene = 'dungeon'; Dungeon.start(1); },
-      { title: 'DUNGEON LEVEL 1', sub: Dungeon.biomeName(1), hint: 'WASD move · mouse or arrows turn · click / space to swing · E to use stairs' });
+    if ((this.player.checkpoints || []).length) { Town.waystone('gate'); return; }
+    this.enterDungeonAt(1);
+  },
+  enterDungeonAt(n) {
+    releaseMouse();
+    const card = n === 1 ? { title: 'THE ENDLESS LABYRINTH', sub: 'Level 1 · ' + Dungeon.biomeName(1), hint: 'WASD move · mouse or arrows turn · click / space to swing · E to use stairs' }
+      : Object.assign(Dungeon.cardFor(n), { sub: 'The waystone carries you down · ' + Dungeon.biomeName(n) });
+    this.startTransition(() => { this.scene = 'dungeon'; Dungeon.start(n); }, card);
+  },
+  attune(n) {
+    const c = this.player.checkpoints || (this.player.checkpoints = []);
+    if (c.includes(n)) return;
+    c.push(n); c.sort((a, b) => a - b);
+    this.toast(`Waystone attuned · the gate can now send you to level ${n}`);
+  },
+  waystoneHome() {
+    releaseMouse();
+    this.startTransition(() => { this.scene = 'town'; Dungeon.startTown(); },
+      { title: 'BRACKENFORD', sub: 'The waystone carries you home', short: true });
   },
   descend(n) {
     this.startTransition(() => Dungeon.start(n), Dungeon.cardFor(n));
@@ -82,7 +100,7 @@ const Game = {
   surface() {
     releaseMouse();
     this.startTransition(() => { this.scene = 'overworld'; Overworld.placeAtCrypt(); },
-      { title: 'THE SURFACE', sub: 'Daylight, at last.', short: true });
+      { title: 'THE LABYRINTH GATE', sub: 'Daylight, at last.', short: true });
   },
   playerDied() {
     releaseMouse();
