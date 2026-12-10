@@ -229,8 +229,245 @@ const Art = (() => {
     },
   };
 
+  // ---------- Town (daylight) textures ----------
+  // Town walls are two storeys: each wall tile has an upper and a lower 64x64 texture.
+  function paint(base, draw) {
+    const p = new Painter(T, T);
+    p.g.putImageData(new ImageData(new Uint8ClampedArray(base.buffer.slice(0)), T, T), 0, 0);
+    draw(p);
+    return p.frame().data;
+  }
+  const plasterBase = gen((x, y) => {
+    const k = 0.9 + vnoise(x, y, 16, 41) * 0.12 + vnoise(x, y, 4, 42) * 0.06 + hash2(x, y, 43) * 0.05;
+    return [214 * k, 198 * k, 166 * k];
+  });
+  const WOOD = '#4a3020', WOODL = '#6a4630', WOODD = '#2e1d13';
+  function beamsUpper(p, brace) {
+    // roof eave on top, then the floor beam at the bottom, posts at the tile seams
+    for (let y = 0; y < 9; y++) for (let x = 0; x < T; x++) {
+      const row = (y / 3) | 0, off = (row & 1) * 4, edge = ((x + off) % 8) === 0 || y % 3 === 2;
+      const k = 0.85 + hash2(x >> 2, row, 51) * 0.25;
+      p.rect(x, y, 1, 1, edge ? '#4c2018' : `rgb(${(150 * k) | 0},${(66 * k) | 0},${(44 * k) | 0})`);
+    }
+    p.rect(0, 9, T, 2, 'rgba(40,25,15,0.55)');
+    p.rect(0, 11, T, 3, WOOD); p.rect(0, 11, T, 1, WOODL);
+    p.rect(0, 60, T, 4, WOOD); p.rect(0, 60, T, 1, WOODL);
+    p.rect(0, 11, 3, 53, WOOD); p.rect(61, 11, 3, 53, WOODD);
+    if (brace) { p.line(3, 58, 30, 14, WOOD, 2); p.line(60, 58, 33, 14, WOOD, 2); }
+  }
+  function beamsLower(p) {
+    p.rect(0, 0, T, 3, WOOD); p.rect(0, 2, T, 1, WOODD);
+    p.rect(0, 0, 3, 54, WOOD); p.rect(61, 0, 3, 54, WOODD);
+    for (let y = 54; y < T; y++) for (let x = 0; x < T; x++) {
+      const row = y < 59 ? 0 : 1, off = row * 9, seam = ((x + off) % 18) === 0 || y === 54 || y === 59;
+      const k = 0.8 + hash2((x + off) / 18 | 0, row, 52) * 0.3 + hash2(x, y, 53) * 0.08;
+      p.rect(x, y, 1, 1, seam ? '#3a3632' : `rgb(${(128 * k) | 0},${(122 * k) | 0},${(112 * k) | 0})`);
+    }
+  }
+  function windowAt(p, x0, y0, w, h, shutter) {
+    p.rect(x0 - 2, y0 - 2, w + 4, h + 4, WOODD);
+    p.rect(x0, y0, w, h, '#2a3644'); p.rect(x0, y0, w, h >> 1, '#3a4c5e');
+    p.rect(x0 + (w >> 1) - 1, y0, 2, h, WOOD); p.rect(x0, y0 + (h >> 1) - 1, w, 2, WOOD);
+    p.rect(x0 + 2, y0 + 2, 2, 3, '#8fb0c8');
+    if (shutter) {
+      p.rect(x0 - 9, y0 - 2, 6, h + 4, shutter); p.rect(x0 + w + 3, y0 - 2, 6, h + 4, shutter);
+      for (let y = y0; y < y0 + h + 2; y += 3) { p.rect(x0 - 9, y, 6, 1, 'rgba(0,0,0,0.25)'); p.rect(x0 + w + 3, y, 6, 1, 'rgba(0,0,0,0.25)'); }
+    }
+    p.rect(x0 - 3, y0 + h + 2, w + 6, 3, WOODL);
+    for (let x = x0 - 2; x < x0 + w + 2; x += 3) p.rect(x, y0 + h, 2, 2, ['#d8443a', '#e8a0c0', '#f0d050'][(x / 3 | 0) % 3]);
+  }
+  const plainUp = paint(plasterBase, p => beamsUpper(p, true));
+  const winUp = paint(plasterBase, p => { beamsUpper(p, false); windowAt(p, 22, 24, 20, 20, '#3f6a5a'); });
+  const plainLo = paint(plasterBase, p => { beamsLower(p); p.line(3, 52, 30, 4, WOOD, 2); p.line(60, 52, 33, 4, WOOD, 2); });
+  const winLo = paint(plasterBase, p => { beamsLower(p); windowAt(p, 24, 16, 16, 16, '#6a4a8a'); });
+  const doorLo = paint(plasterBase, p => {
+    beamsLower(p);
+    p.rect(18, 8, 28, 56, WOODD);
+    for (let y = 10; y < 54; y++) for (let x = 21; x < 43; x++) {
+      const top = 10 + 22 - Math.sqrt(Math.max(0, 121 - (x - 31.5) * (x - 31.5))) * 2;
+      if (y < top - 12) continue;
+      const plank = ((x - 21) / 5) | 0, seam = (x - 21) % 5 === 0;
+      const k = 0.85 + hash2(plank, 0, 61) * 0.2 + hash2(x, y, 62) * 0.08;
+      p.rect(x, y, 1, 1, seam ? '#3a2416' : `rgb(${(124 * k) | 0},${(82 * k) | 0},${(48 * k) | 0})`);
+    }
+    p.rect(21, 22, 22, 2, '#3c3a38'); p.rect(21, 44, 22, 2, '#3c3a38');
+    p.rect(37, 32, 2, 4, '#c9a24a'); p.rect(15, 54, 34, 2, '#5a5650');
+  });
+  function signUp(icon) {
+    return paint(plasterBase, p => {
+      beamsUpper(p, false);
+      p.rect(8, 18, 30, 2, '#2a2a2a'); p.rect(10, 20, 1, 4, '#2a2a2a'); p.rect(34, 20, 1, 4, '#2a2a2a');
+      p.rect(6, 24, 34, 28, WOODD); p.rect(7, 25, 32, 26, '#8a6040'); p.rect(7, 25, 32, 2, '#a87850');
+      icon(p, 23, 38);
+      windowAt(p, 48, 28, 8, 14, null);
+    });
+  }
+  const signs = {
+    smith: signUp((p, cx, cy) => { p.rect(cx - 9, cy - 2, 18, 4, '#55595f'); p.rect(cx - 6, cy + 2, 12, 2, '#44474c'); p.rect(cx - 3, cy + 4, 6, 4, '#55595f'); p.rect(cx - 10, cy + 8, 20, 2, '#44474c'); p.rect(cx - 12, cy - 1, 3, 2, '#55595f'); p.line(cx + 2, cy - 4, cx + 8, cy - 11, '#6a4630', 2); p.rect(cx + 5, cy - 13, 7, 4, '#8a8e96'); }),
+    alchemist: signUp((p, cx, cy) => { p.rect(cx - 2, cy - 11, 4, 5, '#c8d0d8'); p.rect(cx - 3, cy - 12, 6, 2, '#7a5a3a'); p.ellipse(cx, cy + 1, 8, 8, '#c8d0d8'); p.ellipse(cx, cy + 2, 6.5, 6.5, '#46a858'); p.rect(cx - 3, cy - 2, 2, 2, '#bff0b0'); }),
+    armour: signUp((p, cx, cy) => { p.rect(cx - 8, cy - 10, 16, 12, '#b02828'); p.ellipse(cx, cy + 2, 8, 9, '#b02828'); p.rect(cx - 1, cy - 10, 2, 20, '#e8c050'); p.rect(cx - 8, cy - 4, 16, 2, '#e8c050'); p.rect(cx - 8, cy - 10, 16, 1, '#e86060'); }),
+    inn: signUp((p, cx, cy) => { p.rect(cx - 7, cy - 8, 12, 17, '#c8a050'); p.rect(cx - 7, cy - 8, 12, 4, '#f4f0e0'); p.rect(cx - 8, cy - 10, 14, 3, '#f4f0e0'); p.rect(cx + 5, cy - 4, 4, 2, '#c8a050'); p.rect(cx + 8, cy - 4, 2, 9, '#c8a050'); p.rect(cx + 5, cy + 3, 4, 2, '#c8a050'); for (let y = cy - 3; y < cy + 9; y += 3) p.rect(cx - 7, y, 12, 1, '#a07830'); }),
+  };
+  const townStone = gen((x, y) => {
+    const row = y >> 4, off = (row & 1) * 11, xx = (x + off) & 63, col = (xx / 21.4) | 0, lx = xx - ((col * 21.4) | 0), ly = y & 15;
+    const n = hash2(x, y, 71) * 0.1;
+    if (lx === 0 || ly === 0) return [70 + n * 60, 66 + n * 60, 60 + n * 60];
+    let k = 0.9 + hash2(col, row, 72) * 0.22 + vnoise(x, y, 8, 73) * 0.14 - 0.07 + n;
+    if (ly === 1) k += 0.12; if (ly === 15) k -= 0.15;
+    return [150 * k, 144 * k, 132 * k];
+  });
+  const gateUp = paint(townStone, p => {
+    p.rect(14, 8, 36, 56, '#7c2a2a'); p.rect(14, 8, 36, 3, '#e8c050'); p.rect(17, 11, 30, 53, '#9c3a32');
+    p.ellipse(32, 34, 9, 9, '#e8c050'); p.ellipse(32, 34, 6, 6, '#9c3a32'); p.rect(30, 26, 4, 16, '#e8c050');
+  });
+  const gateLo = paint(townStone, p => {
+    p.rect(8, 0, 48, 64, '#3a3632');
+    for (let y = 2; y < 64; y++) for (let x = 11; x < 53; x++) {
+      const plank = ((x - 11) / 6) | 0, seam = (x - 11) % 6 === 0;
+      const k = 0.8 + hash2(plank, 1, 81) * 0.25 + hash2(x, y, 82) * 0.08;
+      p.rect(x, y, 1, 1, seam ? '#2e1d13' : `rgb(${(110 * k) | 0},${(72 * k) | 0},${(42 * k) | 0})`);
+    }
+    [12, 34, 54].forEach(y => { p.rect(11, y, 42, 3, '#3c3c40'); for (let x = 14; x < 53; x += 8) p.rect(x, y + 1, 1, 1, '#9a9aa0'); });
+    p.rect(31, 2, 2, 62, '#1e140c');
+    p.rect(26, 26, 3, 3, '#3c3c40'); p.rect(35, 26, 3, 3, '#3c3c40');
+  });
+  const cobble = gen((x, y) => {
+    // irregular cobbles: nearest of a few jittered points per 16px cell
+    let best = 9, second = 9, id = 0;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      const cx = (x >> 4) + ox, cy = (y >> 4) + oy, wx = ((cx % 4) + 4) % 4, wy = ((cy % 4) + 4) % 4;
+      const px_ = cx * 16 + 3 + hash2(wx, wy, 91) * 10, py_ = cy * 16 + 3 + hash2(wx, wy, 92) * 10;
+      const d = Math.hypot(x + 0.5 - px_, y + 0.5 - py_) / 16;
+      if (d < best) { second = best; best = d; id = wx * 4 + wy; } else if (d < second) second = d;
+    }
+    const edge = second - best;
+    if (edge < 0.08) return [64, 58, 50];
+    const k = 0.82 + hash2(id, 0, 93) * 0.28 + vnoise(x, y, 4, 94) * 0.1 + (edge < 0.14 ? -0.12 : 0);
+    return [138 * k, 128 * k, 112 * k];
+  });
+
+  // Sky: 512 wide (wraps all the way round), 135 rows down to the horizon, with clouds and far hills.
+  const SKYW = 512, SKYH = 135;
+  const sky = new Uint32Array(SKYW * SKYH);
+  {
+    const nz = (x, y, cell, seed) => {
+      const per = SKYW / cell, gx = x / cell, gy = y / cell, x0 = Math.floor(gx), y0 = Math.floor(gy), sx = smooth(gx - x0), sy = smooth(gy - y0);
+      const h = (i, j) => hash2(((i % per) + per) % per, j, seed);
+      return lerp(lerp(h(x0, y0), h(x0 + 1, y0), sx), lerp(h(x0, y0 + 1), h(x0 + 1, y0 + 1), sx), sy);
+    };
+    for (let y = 0; y < SKYH; y++) for (let x = 0; x < SKYW; x++) {
+      const t = y / SKYH;
+      let c = [lerp(84, 192, t), lerp(140, 216, t), lerp(214, 236, t)];
+      const cl = nz(x, y * 2.2, 64, 101) * 0.6 + nz(x, y * 2.2, 16, 102) * 0.3 + nz(x, y * 2, 8, 103) * 0.1;
+      const band = Math.sin(Math.PI * clamp((t - 0.1) / 0.65, 0, 1));
+      const k = clamp((cl - 0.52) * 4, 0, 1) * band;
+      if (k > 0) c = mix(c, [246 - (1 - t) * 10, 246 - (1 - t) * 8, 250], k * 0.9);
+      const a = (x / SKYW) * Math.PI * 2;
+      const hill1 = SKYH - 14 - (Math.sin(a * 3 + 1) * 5 + Math.sin(a * 7 + 2) * 3 + Math.sin(a * 13) * 1.5);
+      const hill2 = SKYH - 6 - (Math.sin(a * 5 + 4) * 3 + Math.sin(a * 11 + 1) * 2);
+      if (y > hill1) c = [120, 146, 168];
+      if (y > hill2) c = [96, 128, 104];
+      sky[y * SKYW + x] = rgb(c[0], c[1], c[2]);
+    }
+  }
+
+  // ---------- Townsfolk (32x32) ----------
+  function person(o, pose) {
+    const p = new Painter(32, 32), b = pose.bob || 0;
+    const legL = pose.legL || 0, legR = pose.legR || 0;
+    if (!o.robe) {
+      p.rect(13, 24, 2, 6 - legL, o.legs); p.rect(17, 24, 2, 6 - legR, o.legs);
+      p.rect(12, 30 - legL, 3, 2, '#2a1e16'); p.rect(17, 30 - legR, 3, 2, '#2a1e16');
+    } else {
+      p.rect(11, 22 + b, 10, 8 - b, o.top); p.rect(19, 22 + b, 2, 8 - b, o.topD); p.rect(12, 30, 3, 2, '#2a1e16'); p.rect(17, 30, 3, 2, '#2a1e16');
+    }
+    p.rect(11, 13 + b, 10, 12, o.top); p.rect(19, 13 + b, 2, 12, o.topD);
+    if (o.apron) { p.rect(12, 17 + b, 8, 9, o.apron); p.rect(14, 13 + b, 4, 4, o.apron); }
+    if (o.mail) for (let y = 14; y < 24; y += 2) for (let x = 12 + (y & 2 ? 1 : 0); x < 20; x += 2) p.px(x, y + b, o.mail);
+    p.rect(11, 22 + b, 10, 1, o.belt || '#4a3020');
+    // arms
+    p.rect(9, 14 + b, 2, 8, o.top); p.rect(9, 22 + b, 2, 2, o.skin);
+    if (pose.wave) { p.rect(21, 7 + b, 2, 8, o.topD); p.rect(21, 5 + b, 2, 2, o.skin); }
+    else { p.rect(21, 14 + b, 2, 8, o.topD); p.rect(21, 22 + b, 2, 2, o.skin); }
+    // head
+    p.ellipse(16, 8 + b, 4.4, 4.6, o.skin); p.rect(18, 6 + b, 2, 6, o.skinD);
+    p.px(14, 8 + b, '#1e1410'); p.px(18, 8 + b, '#1e1410');
+    if (pose.talk) p.rect(15, 11 + b, 2, 1, '#6a2a20');
+    if (o.hair) { p.rect(12, 3 + b, 8, 3, o.hair); p.rect(11, 4 + b, 2, 5, o.hair); if (o.long) p.rect(19, 4 + b, 2, 8, o.hair); }
+    if (o.beard) { p.rect(13, 10 + b, 6, 4, o.beard); p.rect(14, 14 + b, 4, 1, o.beard); if (pose.talk) p.rect(15, 11 + b, 2, 1, '#3a1a14'); }
+    if (o.hood) { p.rect(11, 2 + b, 10, 3, o.hood); p.rect(10, 4 + b, 2, 9, o.hood); p.rect(20, 4 + b, 2, 9, o.hood); }
+    if (o.helm) { p.rect(11, 2 + b, 10, 4, o.helm); p.rect(11, 5 + b, 1, 4, o.helmD); p.rect(20, 5 + b, 1, 4, o.helmD); p.rect(15, 5 + b, 2, 4, o.helmD); }
+    if (o.cap) { p.rect(11, 3 + b, 10, 3, o.cap); p.rect(10, 5 + b, 12, 1, o.capD || o.cap); }
+    // held things (right hand, screen-right)
+    const hy = (pose.wave ? 5 : 22) + b;
+    if (o.prop === 'hammer') { p.rect(22, hy - 8, 1, 10, '#6a4630'); p.rect(20, hy - 10, 5, 3, '#7c8088'); }
+    if (o.prop === 'flask') { p.ellipse(23, hy + 1, 2.5, 2.5, '#5ad06a'); p.rect(22, hy - 3, 2, 2, '#c8d0d8'); }
+    if (o.prop === 'spear') { p.rect(23, 1, 1, 30, '#6a4630'); p.rect(22, 0, 3, 3, '#b8c0c8'); }
+    if (o.prop === 'mug') { p.rect(21, hy - 1, 4, 4, '#c8a050'); p.rect(21, hy - 1, 4, 1, '#f4f0e0'); }
+    if (o.prop === 'basket') { p.rect(5, 20 + b, 6, 4, '#a07a40'); p.rect(5, 19 + b, 6, 1, '#d8443a'); }
+    if (o.prop === 'shield') { p.rect(4, 14 + b, 6, 8, '#b02828'); p.rect(6, 14 + b, 2, 8, '#e8c050'); }
+    return p.frame();
+  }
+  const FOLK = {
+    smith:     { skin: '#d8a67c', skinD: '#b8865e', top: '#7a5238', topD: '#5c3c28', legs: '#3c3028', apron: '#3a2a20', beard: '#5a3a24', prop: 'hammer' },
+    alchemist: { skin: '#e8c4a0', skinD: '#c8a07c', top: '#5a3a7a', topD: '#432a5c', robe: true, hood: '#432a5c', hair: '#c8c8c8', long: true, prop: 'flask', belt: '#c8a050' },
+    armourer:  { skin: '#c8946a', skinD: '#a8744c', top: '#6c7078', topD: '#50545c', legs: '#3a3a3a', mail: '#9aa0a8', beard: '#2a2a2a', helm: '#8a9098', helmD: '#5a6068', prop: 'shield' },
+    innkeep:   { skin: '#eac0a0', skinD: '#caa080', top: '#a84a3a', topD: '#843628', robe: true, apron: '#ece4d0', hair: '#c87a30', long: true, prop: 'mug' },
+    guard:     { skin: '#d8a67c', skinD: '#b8865e', top: '#2c4a80', topD: '#20386a', legs: '#3c3028', helm: '#9aa2ac', helmD: '#646c76', prop: 'spear', belt: '#e8c050' },
+    farmer:    { skin: '#e0b088', skinD: '#c09068', top: '#5c7a3a', topD: '#465e2c', legs: '#5a4a38', hair: '#7a5a30', cap: '#a8905a', capD: '#887040', prop: 'basket' },
+    maid:      { skin: '#f0c8a8', skinD: '#d0a888', top: '#3a6aa0', topD: '#2c5280', robe: true, hair: '#3a2418', long: true, apron: '#e8e0d0' },
+  };
+  const folk = {};
+  for (const k in FOLK) folk[k] = {
+    idle: person(FOLK[k], {}),
+    talk: person(FOLK[k], { talk: 1, wave: 1 }),
+    walk: [person(FOLK[k], { legR: 2 }), person(FOLK[k], { legL: 2, bob: 1 })],
+  };
+
+  // ---------- Town props ----------
+  function jobBoard() {
+    const p = new Painter(32, 32);
+    p.rect(5, 10, 2, 22, '#4a3020'); p.rect(25, 10, 2, 22, '#4a3020');
+    p.rect(3, 5, 26, 3, '#7a3a28'); p.rect(2, 7, 28, 1, '#4c2018');
+    p.rect(4, 8, 24, 16, '#6a4630'); p.rect(4, 8, 24, 1, '#8a6040');
+    [[6, 10, 7, 8, '#ece0c0'], [14, 9, 6, 6, '#f4ecd4'], [21, 11, 6, 9, '#e8d8b0'], [8, 19, 9, 4, '#f0e4c8'], [15, 16, 5, 6, '#ece0c0']]
+      .forEach(([x, y, w, h, c]) => { p.rect(x, y, w, h, c); for (let yy = y + 2; yy < y + h - 1; yy += 2) p.rect(x + 1, yy, w - 2, 1, '#8a7a60'); p.px(x + (w >> 1), y, '#b02828'); });
+    return p.frame();
+  }
+  function well() {
+    const p = new Painter(32, 32);
+    p.rect(7, 4, 2, 18, '#4a3020'); p.rect(23, 4, 2, 18, '#4a3020');
+    p.rect(4, 2, 24, 3, '#7a3a28'); p.rect(6, 0, 20, 2, '#8a4a30');
+    p.rect(8, 9, 16, 1, '#6a4630'); p.rect(15, 10, 1, 5, '#b8a888'); p.rect(13, 15, 5, 4, '#6a4630');
+    p.ellipse(16, 25, 12, 6, '#6c6860');
+    for (let x = 4; x < 28; x += 4) p.rect(x, 21, 3, 9, hash2(x, 3, 5) > 0.5 ? '#8a8478' : '#9a9488');
+    p.rect(4, 29, 24, 2, '#4a4640'); p.rect(5, 20, 22, 2, '#a8a294');
+    return p.frame();
+  }
+  function barrel() {
+    const p = new Painter(16, 20);
+    p.ellipse(8, 10, 6.5, 9.5, '#7a5030'); p.rect(3, 1, 10, 18, '#8a5c38');
+    for (let x = 4; x < 13; x += 3) p.rect(x, 1, 1, 18, '#6a4428');
+    p.rect(2, 4, 12, 2, '#3c3c40'); p.rect(2, 14, 12, 2, '#3c3c40'); p.rect(3, 0, 10, 1, '#5a3a20');
+    return p.frame();
+  }
+  function crate() {
+    const p = new Painter(16, 16);
+    p.rect(1, 2, 14, 14, '#9a7448'); p.rect(1, 2, 14, 2, '#7a5634'); p.rect(1, 14, 14, 2, '#7a5634'); p.rect(1, 2, 2, 14, '#7a5634'); p.rect(13, 2, 2, 14, '#7a5634');
+    p.line(3, 13, 12, 4, '#7a5634', 2);
+    return p.frame();
+  }
+  function lamp() {
+    const p = new Painter(12, 40);
+    p.rect(5, 10, 2, 30, '#2a2a2c'); p.rect(3, 38, 6, 2, '#2a2a2c');
+    p.rect(2, 2, 8, 9, '#2a2a2c'); p.rect(3, 3, 6, 7, '#ffd870'); p.rect(4, 4, 4, 5, '#fff4c0'); p.rect(1, 1, 10, 2, '#2a2a2c'); p.rect(5, 0, 2, 1, '#2a2a2c');
+    return p.frame();
+  }
+
   return {
     tex: { wall, moss, floor, ceil, exit, entrance },
+    town: { plainUp, winUp, plainLo, winLo, doorLo, signs, townStone, gateUp, gateLo, cobble, sky, SKYW, SKYH },
+    folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
     brazier: [brazier(0), brazier(1), brazier(2)],
     gold: gold(), potion: potion(),

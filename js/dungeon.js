@@ -9,10 +9,18 @@ const Dungeon = (() => {
     buf = makeCanvas(W, H); bctx = buf.getContext('2d');
     img = bctx.createImageData(W, H); px = new Uint32Array(img.data.buffer);
     zbuf = new Float32Array(W);
+    angOff = new Float32Array(W);
+    for (let x = 0; x < W; x++) angOff[x] = Math.atan((2 * x / W - 1) * FOV);
   }
 
   const WT = [null, Art.tex.wall, Art.tex.exit, Art.tex.entrance, Art.tex.moss];
   const EXIT = 2, ENTRANCE = 3;
+  // Town mode: daylight, two-storey walls (upper + lower texture), townsfolk instead of monsters.
+  const TT = Art.town;
+  const TOWN_UP = [null, TT.plainUp, TT.winUp, TT.townStone, TT.gateUp, TT.signs.smith, TT.signs.alchemist, TT.signs.armour, TT.signs.inn, TT.winUp];
+  const TOWN_LO = [null, TT.plainLo, TT.winLo, TT.townStone, TT.gateLo, TT.doorLo, TT.doorLo, TT.doorLo, TT.doorLo, TT.doorLo];
+  const GATE = 4, HR = 196, HG = 214, HB = 228;   // haze colour for distance in daylight
+  let mode = 'dungeon', things = [], lookThing = null, angOff = new Float32Array(1);
 
   const DEFS = {
     slug:     { name: 'Mire Slug',    hp: 9,  dmg: [2, 4], speed: 1.15, reach: 0.95, windup: 0.6,  strike: 0.3, recover: 0.55, h: 0.42, stagger: 1.0, gold: [1, 4] },
@@ -134,7 +142,7 @@ const Dungeon = (() => {
       if (d > 1.6) continue;
       if (d > 0.45 && (dx * dX + dy * dY) / d < 0.7) continue;
       if (!hasLOS(P.x, P.y, e.x, e.y)) continue;
-      const dmg = 4 + ((Math.random() * 4) | 0);
+      const dmg = 4 + ((Math.random() * 4) | 0) + Game.weaponBonus();
       e.hp -= dmg; e.hurt = 0.18; e.showHp = 3; any = true;
       floaters.push({ x: e.x, y: e.y, z: e.d.h * 0.9, text: String(dmg), color: '#ffe08a', t: 0 });
       tryMove(e, e.x + dx / d * 0.35, e.y + dy / d * 0.35, 0.25);
@@ -146,6 +154,7 @@ const Dungeon = (() => {
   }
   function kill(e) {
     e.state = 'dead'; e.deadT = 0; e.hp = 0; Sfx.die();
+    Quests.onKill(e.type);
     const g = randInt(Math.random, e.d.gold[0], e.d.gold[1]) + level - 1;
     pickups.push({ type: 'gold', amount: g, x: e.x + 0.15, y: e.y + 0.1, t: Math.random() * 6 });
     if (Math.random() < 0.22) pickups.push({ type: 'potion', amount: 10, x: e.x - 0.2, y: e.y - 0.15, t: Math.random() * 6 });
@@ -215,7 +224,43 @@ const Dungeon = (() => {
   }
 
   // ---------- Update ----------
-  function start(n) { generate(n); sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0; }
+  function start(n) {
+    mode = 'dungeon'; things = []; lookThing = null;
+    generate(n); sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0;
+    Quests.onDepth(n);
+  }
+  function startTown(at) {
+    mode = 'town'; lookThing = null;
+    const t = Town.build();
+    map = t.map; MW = t.MW; MH = t.MH; explored = new Uint8Array(MW * MH).fill(1);
+    enemies = []; props = []; pickups = []; floaters = []; things = t.things;
+    P.x = t.start.x; P.y = t.start.y; P.a = t.start.a;
+    flowTile = -1; sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0;
+  }
+  // villagers stroll about the square and stop when you're close
+  function updateFolk(dt) {
+    for (const t of things) {
+      const w = t.wander; if (!w) continue;
+      t.anim = t.anim || 0;
+      if (Math.hypot(P.x - t.x, P.y - t.y) < 1.1) { t.moving = false; continue; }
+      if (w.wait > 0) { w.wait -= dt; t.moving = false; continue; }
+      if (w.tx == null) {
+        for (let k = 0; k < 20; k++) {
+          const x = w.x0 + Math.random() * (w.x1 - w.x0), y = w.y0 + Math.random() * (w.y1 - w.y0);
+          if (!solidAt(x, y, 0.3) && !things.some(o => o !== t && o.r && Math.hypot(o.x - x, o.y - y) < o.r + 0.4)) { w.tx = x; w.ty = y; break; }
+        }
+        if (w.tx == null) { w.wait = 1; continue; }
+      }
+      const dx = w.tx - t.x, dy = w.ty - t.y, d = Math.hypot(dx, dy);
+      if (d < 0.15) { w.tx = null; w.wait = 1.5 + Math.random() * 3; t.moving = false; continue; }
+      const sp = 0.75 * dt, nx = t.x + dx / d * sp, ny = t.y + dy / d * sp;
+      if (things.some(o => o !== t && o.r && Math.hypot(o.x - nx, o.y - ny) < o.r + 0.25)) { w.tx = null; w.wait = 0.5; continue; }
+      const ox = t.x, oy = t.y;
+      tryMove(t, nx, ny, 0.25);
+      if (Math.hypot(t.x - ox, t.y - oy) < sp * 0.3) { w.tx = null; w.wait = 0.5; }
+      t.moving = true; t.anim += dt * 2.2;
+    }
+  }
 
   function update(dt, input) {
     time += dt;
@@ -233,12 +278,18 @@ const Dungeon = (() => {
     if (ml > 0) {
       const sp = 3.0 * dt * Math.min(1, ml) / ml;
       const nx = P.x + mx * sp, ny = P.y + my * sp;
-      const blocked = (x, y) => enemies.some(e => e.state !== 'dead' && Math.hypot(e.x - x, e.y - y) < 0.5);
+      const blocked = (x, y) => enemies.some(e => e.state !== 'dead' && Math.hypot(e.x - x, e.y - y) < 0.5) || things.some(t => t.r && Math.hypot(t.x - x, t.y - y) < t.r + 0.22);
       if (!blocked(nx, P.y)) tryMove(P, nx, P.y, 0.22);
       if (!blocked(P.x, ny)) tryMove(P, P.x, ny, 0.22);
       P.bob += dt * 9;
       P.stepT += dt; if (P.stepT > 0.42) { P.stepT = 0; Sfx.step(); }
     }
+    if (mode === 'town') {
+      if (input.pressed.KeyE && canUse()) { if (lookThing) Town.interact(lookThing); else Game.leaveTown(); return; }
+      updateFolk(dt);
+      return;
+    }
+    if (input.pressed.KeyQ) Game.drinkPotion();
     // sword
     if (input.attack) { if (sw.t < 0) startSwing(); else if (sw.t > SW_DUR * 0.4) sw.queued = true; }
     if (sw.t >= 0) {
@@ -260,6 +311,7 @@ const Dungeon = (() => {
       if (Math.hypot(p.x - P.x, p.y - P.y) < 0.55) {
         const pl = Game.player;
         if (p.type === 'gold') { pl.gold += p.amount; Sfx.coin(); floaters.push({ x: p.x, y: p.y, z: 0.3, text: '+' + p.amount + ' gold', color: '#ffd84a', t: 0 }); }
+        else if (pl.hp >= pl.maxHp && pl.potions < Game.POTION_MAX) { pl.potions++; Sfx.coin(); floaters.push({ x: p.x, y: p.y, z: 0.3, text: '+1 potion', color: '#7ae08a', t: 0 }); }
         else { pl.hp = Math.min(pl.maxHp, pl.hp + p.amount); Sfx.potion(); floaters.push({ x: p.x, y: p.y, z: 0.3, text: '+' + p.amount + ' hp', color: '#ff8a7a', t: 0 }); }
         pickups.splice(i, 1);
       }
@@ -288,20 +340,38 @@ const Dungeon = (() => {
 
   function render(ctx, cw, ch) {
     const dirX = Math.cos(P.a), dirY = Math.sin(P.a), plX = -dirY * FOV, plY = dirX * FOV;
+    const town = mode === 'town';
     horizon = H / 2 + (P.moving ? Math.sin(P.bob) * 1.6 : 0) + (P.shake > 0 ? (Math.random() - 0.5) * P.shake * 14 : 0);
-    const flick = 1 + Math.sin(time * 9.1) * 0.025 + Math.sin(time * 23.3) * 0.015;
-    const posX = P.x, posY = P.y, fl = Art.tex.floor, ce = Art.tex.ceil;
+    const flick = town ? 1 : 1 + Math.sin(time * 9.1) * 0.025 + Math.sin(time * 23.3) * 0.015;
+    const posX = P.x, posY = P.y, fl = town ? TT.cobble : Art.tex.floor, ce = Art.tex.ceil;
     const rx0 = dirX - plX, ry0 = dirY - plY, rx1 = dirX + plX, ry1 = dirY + plY, half = H * 0.5;
+    const tfog = d => clamp(1.1 - d * 0.045, 0.3, 1);
+    const sky = TT.sky, SKYW = TT.SKYW, SKYH = TT.SKYH;
+    const skyBase = P.a / (Math.PI * 2) * SKYW;
 
-    // floor + ceiling
+    // floor + ceiling (or sky)
     for (let y = 0; y < H; y++) {
       const p = y - horizon, row = y * W;
+      if (town && p < 0.5) {
+        const sr = clamp(Math.floor(y - horizon + SKYH), 0, SKYH - 1) * SKYW;
+        for (let x = 0; x < W; x++) px[row + x] = sky[sr + ((((skyBase + angOff[x] / (Math.PI * 2) * SKYW) | 0) % SKYW) + SKYW) % SKYW];
+        continue;
+      }
       const dist = Math.abs(p) < 0.5 ? 1e9 : half / Math.abs(p);
+      const sx = dist * (rx1 - rx0) / W, sy = dist * (ry1 - ry0) / W;
+      let fx = posX + dist * rx0, fy = posY + dist * ry0;
+      if (town) {
+        const f = tfog(dist), hr = HR * (1 - f), hg = HG * (1 - f), hb = HB * (1 - f);
+        for (let x = 0; x < W; x++) {
+          const c = fl[((((fy * TEXN) | 0) & 63) << 6) | (((fx * TEXN) | 0) & 63)];
+          px[row + x] = 0xff000000 | ((((c >> 16) & 255) * f + hb) << 16) | ((((c >> 8) & 255) * f + hg) << 8) | ((c & 255) * f + hr);
+          fx += sx; fy += sy;
+        }
+        continue;
+      }
       const f = Math.min(1, fogF(dist) * flick);
       if (f <= 0.01) { px.fill(0xff000000, row, row + W); continue; }
       const fr = f, fg = f * 0.92, fb = f * 0.8;
-      const sx = dist * (rx1 - rx0) / W, sy = dist * (ry1 - ry0) / W;
-      let fx = posX + dist * rx0, fy = posY + dist * ry0;
       const tex = p > 0 ? fl : ce;
       for (let x = 0; x < W; x++) {
         const c = tex[((((fy * TEXN) | 0) & 63) << 6) | (((fx * TEXN) | 0) & 63)];
@@ -321,22 +391,36 @@ const Dungeon = (() => {
       let side = 0, t = 1;
       for (let g = 0; g < 256; g++) {
         if (sdx < sdy) { sdx += ddx; mx += stx; side = 0; } else { sdy += ddy; my += sty; side = 1; }
-        if (mx < 0 || my < 0 || mx >= MW || my >= MH) { t = 1; break; }
+        if (mx < 0 || my < 0 || mx >= MW || my >= MH) { t = town ? 3 : 1; break; }
         t = map[my * MW + mx]; if (t) break;
       }
       const perp = Math.max(0.0001, side === 0 ? sdx - ddx : sdy - ddy);
       zbuf[x] = perp;
       if (x === (W >> 1)) { lookDist = perp; lookType = t; }
-      const lineH = H / perp, top = horizon - lineH / 2;
+      const lineH = H / perp;
       let wallX = side === 0 ? posY + perp * rdy : posX + perp * rdx; wallX -= Math.floor(wallX);
       let texX = (wallX * TEXN) | 0;
       if (side === 0 && rdx > 0) texX = 63 - texX;
       if (side === 1 && rdy < 0) texX = 63 - texX;
+      const step = TEXN / lineH;
+      if (town) {
+        const bottom = horizon + lineH / 2, top = bottom - lineH * 2;
+        const f = tfog(perp), lit = f * (side === 1 ? 0.8 : 1), hr = HR * (1 - f), hg = HG * (1 - f), hb = HB * (1 - f);
+        const up = TOWN_UP[t] || TOWN_UP[3], lo = TOWN_LO[t] || TOWN_LO[3];
+        const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(bottom));
+        let tp = (y0 - top) * step;
+        for (let y = y0; y <= y1; y++) {
+          const ti = tp | 0, c = (ti < 64 ? up : lo)[((ti & 63) << 6) | texX]; tp += step;
+          px[y * W + x] = 0xff000000 | ((((c >> 16) & 255) * lit + hb) << 16) | ((((c >> 8) & 255) * lit + hg) << 8) | ((c & 255) * lit + hr);
+        }
+        continue;
+      }
+      const top = horizon - lineH / 2;
       const tex = WT[t] || WT[1];
       let f = Math.min(1, fogF(perp) * flick) * (side === 1 ? 0.78 : 1);
       if (t === EXIT || t === ENTRANCE) f = Math.min(1, f * 1.25 + 0.08);
       const fr = f, fg = f * 0.92, fb = f * 0.8;
-      const step = TEXN / lineH, y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(horizon + lineH / 2));
+      const y0 = Math.max(0, Math.ceil(top)), y1 = Math.min(H - 1, Math.floor(horizon + lineH / 2));
       let tp = (y0 - top) * step;
       for (let y = y0; y <= y1; y++) {
         const c = tex[(((tp | 0) & 63) << 6) | texX]; tp += step;
@@ -349,8 +433,10 @@ const Dungeon = (() => {
     for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: 0, flash: e.hurt > 0.06, ref: e });
     for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
+    for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt });
     for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; }
     list.sort((a, b) => b.depth - a.depth);
+    lookThing = null;
     for (const s of list) {
       if (s.depth < 0.15) continue;
       const fr = s.f, fw = fr.w, fh = fr.h, data = fr.data;
@@ -359,11 +445,13 @@ const Dungeon = (() => {
       const bottom = horizon + half / s.depth - s.z * H / s.depth, top = bottom - sh;
       const x0 = scrX - swd / 2;
       if (s.ref) s.ref.proj = { x: scrX, top, depth: s.depth };
+      if (s.talk && s.depth < 2.0 && Math.abs(scrX - W / 2) < Math.max(swd * 0.3, 6) && s.depth < zbuf[W >> 1] + 0.2) lookThing = s.ref;
       const xa = Math.max(0, Math.ceil(x0)), xb = Math.min(W - 1, Math.floor(x0 + swd));
       const ya = Math.max(0, Math.ceil(top)), yb = Math.min(H - 1, Math.floor(bottom));
       if (xa > xb || ya > yb) continue;
-      let f = s.bright ? 1 : Math.min(1, fogF(s.depth) * flick);
-      const ffr = f, ffg = s.bright ? 1 : f * 0.92, ffb = s.bright ? 1 : f * 0.8;
+      let ffr, ffg, ffb, hr = 0, hg = 0, hb = 0;
+      if (town) { const f = tfog(s.depth); ffr = ffg = ffb = f; hr = HR * (1 - f); hg = HG * (1 - f); hb = HB * (1 - f); }
+      else { const f = s.bright ? 1 : Math.min(1, fogF(s.depth) * flick); ffr = f; ffg = s.bright ? 1 : f * 0.92; ffb = s.bright ? 1 : f * 0.8; }
       for (let x = xa; x <= xb; x++) {
         if (s.depth >= zbuf[x]) continue;
         const u = Math.min(fw - 1, ((x - x0) / swd * fw) | 0);
@@ -372,7 +460,7 @@ const Dungeon = (() => {
           const c = data[v * fw + u];
           if ((c >>> 24) < 128) continue;
           px[y * W + x] = s.flash ? 0xffd8d8ff
-            : 0xff000000 | ((((c >> 16) & 255) * ffb) << 16) | ((((c >> 8) & 255) * ffg) << 8) | ((c & 255) * ffr);
+            : 0xff000000 | ((((c >> 16) & 255) * ffb + hb) << 16) | ((((c >> 8) & 255) * ffg + hg) << 8) | ((c & 255) * ffr + hr);
         }
       }
     }
@@ -448,7 +536,7 @@ const Dungeon = (() => {
     }
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
 
-    drawSword(ctx, cw, ch);
+    if (mode === 'dungeon') drawSword(ctx, cw, ch);
 
     // crosshair
     ctx.fillStyle = 'rgba(255,240,200,0.6)'; ctx.fillRect(cw / 2 - 1, ch / 2 - 1, 3, 3);
@@ -461,9 +549,10 @@ const Dungeon = (() => {
     }
 
     // door prompt
-    if (canUse()) {
+    if (canUse() && !Game.dialog) {
       const key = Game.touch.on ? 'USE' : '[E]';
-      const t = lookType === EXIT ? `${key}  Descend to level ${level + 1}` : `${key}  Climb back to the surface`;
+      const t = mode === 'town' ? `${key}  ${lookThing ? lookThing.prompt : 'Leave Brackenford'}`
+        : lookType === EXIT ? `${key}  Descend to level ${level + 1}` : `${key}  Climb back to the surface`;
       ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
       const w = ctx.measureText(t).width + 30;
       Game.drawPanel(ctx, cw / 2 - w / 2, ch * 0.62, w, 36);
@@ -474,15 +563,16 @@ const Dungeon = (() => {
     // level label + foes
     const alive = enemies.filter(e => e.state !== 'dead').length;
     Game.drawPanel(ctx, 16, 16, 230, 54);
-    ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText(`Mossgate Crypt — L${level}`, 30, 39);
+    ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText(mode === 'town' ? 'Brackenford' : `Mossgate Crypt — L${level}`, 30, 39);
     ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif';
-    ctx.fillText(alive ? `${alive} foe${alive > 1 ? 's' : ''} stir in the dark` : 'The level is quiet', 30, 58);
+    ctx.fillText(mode === 'town' ? 'A walled market town' : alive ? `${alive} foe${alive > 1 ? 's' : ''} stir in the dark` : 'The level is quiet', 30, 58);
 
     drawMinimap(ctx, cw);
     Game.drawStats(ctx, cw, ch);
+    Game.drawQuests(ctx, cw, ch);
     if (!Game.input.locked && !Game.touch.on) {
       ctx.font = '13px Georgia, serif'; ctx.fillStyle = 'rgba(230,220,200,0.7)'; ctx.textAlign = 'center';
-      ctx.fillText('Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · E use', cw / 2, ch - 14);
+      ctx.fillText(mode === 'town' ? 'Click to capture the mouse for looking · WASD move · Arrows turn · E talk / read / leave' : 'Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · E use · Q drink potion', cw / 2, ch - 14);
       ctx.textAlign = 'left';
     }
   }
@@ -494,9 +584,14 @@ const Dungeon = (() => {
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
       const i = y * MW + x; if (!explored[i]) continue;
       const t = map[i];
+      if (mode === 'town') {
+        ctx.fillStyle = t === 0 ? '#8a7e68' : t === GATE ? '#f0d890' : t === 3 ? '#3e3a34' : t >= 5 && t <= 8 ? '#b08a4a' : '#5e4432';
+        ctx.fillRect(x0 + x * s, y0 + y * s, s, s); continue;
+      }
       ctx.fillStyle = t === 0 ? '#5a4f42' : t === EXIT ? '#4fe07a' : t === ENTRANCE ? '#f0d890' : '#2a241e';
       if (t !== 1 && t !== 4) ctx.fillRect(x0 + x * s, y0 + y * s, s, s);
     }
+    for (const t of things) if (t.dot) { ctx.fillStyle = t.dot; ctx.fillRect(x0 + t.x * s - 1.5, y0 + t.y * s - 1.5, 3, 3); }
     const px_ = x0 + P.x * s, py_ = y0 + P.y * s;
     ctx.fillStyle = '#ffdf70'; ctx.beginPath();
     ctx.moveTo(px_ + Math.cos(P.a) * 6, py_ + Math.sin(P.a) * 6);
@@ -505,7 +600,10 @@ const Dungeon = (() => {
     ctx.closePath(); ctx.fill();
   }
 
-  function canUse() { return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE); }
+  function canUse() {
+    if (mode === 'town') return !!lookThing || (lookDist < 1.5 && lookType === GATE);
+    return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE);
+  }
 
-  return { resize, start, update, render, canUse, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
 })();

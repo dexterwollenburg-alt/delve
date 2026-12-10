@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Delve (prototype)</title>
-<meta name="claude:search" content="A small first-person dungeon crawler game. Walk an isometric forest map, tap the crypt to enter, then fight pixel-art skeletons and slugs with a sword in a dark stone dungeon and descend level by level. Retro raycaster look, playable with touch controls or keyboard and mouse.">
+<meta name="claude:search" content="A small first-person dungeon crawler game. Walk an isometric forest map, tap the crypt to enter, then fight pixel-art skeletons and slugs with a sword in a dark stone dungeon and descend level by level. Visit the walled town of Brackenford to talk to shopkeepers, buy upgrades and potions, and take monster-hunting jobs from the job board. Retro raycaster look, playable with touch controls or keyboard and mouse.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0e0b09">
 <meta name="mobile-web-app-capable" content="yes">
@@ -29,6 +29,25 @@
   #pause button.m:disabled { opacity: 0.6; }
   #pause .msg { min-height: 18px; font-size: 13px; color: #d8b25a; margin-top: 6px; }
   #pause .ver { font-size: 12px; color: #6f675c; margin-top: 6px; }
+  #dlg { position: fixed; inset: 0; display: none; align-items: flex-end; justify-content: center; z-index: 8; pointer-events: none; }
+  #dlg.open { display: flex; }
+  #dlg .box { pointer-events: auto; width: min(760px, 96vw); max-height: 78vh; overflow: auto; margin-bottom: 2vh; background: #14100cf0; border: 2px solid #6d5530;
+    box-shadow: 0 0 0 4px #0a0806, 0 10px 40px #000; padding: 12px 16px; font-family: Georgia, serif; color: #d8cfbe; box-sizing: border-box; }
+  #dlg .top { display: flex; gap: 14px; align-items: flex-start; }
+  #dPic { width: 72px; height: 72px; image-rendering: pixelated; border: 1px solid #6d5530; background: #2a2016; flex: none; }
+  #dName { color: #e8cf8a; font-weight: bold; font-size: 17px; margin-bottom: 4px; }
+  #dText { font-size: 15px; line-height: 1.35; }
+  #dText p { margin: 0 0 6px; }
+  #dlg .dim { color: #8f8676; font-size: 13px; }
+  #dlg .sect { color: #d8b25a; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; margin: 8px 0 3px; }
+  #dlg .job { font-size: 14px; padding: 3px 0 3px 8px; border-left: 2px solid #5a4630; margin: 3px 0; }
+  #dlg .job.ok { border-left-color: #7ae08a; }
+  #dOpts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px; margin-top: 10px; }
+  #dOpts button.m { text-align: left; padding: 9px 10px; font: bold 14px Georgia, serif; color: #f0dca0; background: #2a2016; border: 1px solid #8a6c38; border-radius: 4px; cursor: pointer; }
+  #dOpts button.m:hover:not(:disabled) { background: #3a2c1c; }
+  #dOpts button.m:disabled { opacity: 0.45; cursor: default; }
+  #dOpts .k { display: inline-block; width: 18px; color: #9a8050; font-weight: normal; }
+  #dGold { text-align: right; font-size: 12px; color: #b89a50; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -42,12 +61,17 @@
   <div class="msg" id="pMsg"></div>
   <div class="ver" id="pVer"></div>
 </div></div>
-<script src="js/util.js?v=2"></script>
-<script src="js/sfx.js?v=2"></script>
-<script src="js/art.js?v=2"></script>
-<script src="js/overworld.js?v=2"></script>
-<script src="js/dungeon.js?v=2"></script>
-<script src="js/main.js?v=2"></script>
+<div id="dlg"><div class="box">
+  <div class="top"><canvas id="dPic" width="64" height="64"></canvas><div><div id="dName"></div><div id="dText"></div></div></div>
+  <div id="dOpts"></div><div id="dGold"></div>
+</div></div>
+<script src="js/util.js?v=3"></script>
+<script src="js/sfx.js?v=3"></script>
+<script src="js/art.js?v=3"></script>
+<script src="js/overworld.js?v=3"></script>
+<script src="js/dungeon.js?v=3"></script>
+<script src="js/town.js?v=3"></script>
+<script src="js/main.js?v=3"></script>
 <script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

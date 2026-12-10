@@ -6,10 +6,71 @@ let cw = 0, ch = 0;
 
 const Game = {
   canvas, input,
-  player: { hp: 30, maxHp: 30, gold: 0 },
+  player: { hp: 30, maxHp: 30, gold: 0, weapon: 0, armour: 0, potions: 1 },
+  POTION_MAX: 5, POTION_HEAL: 15,
   scene: 'overworld',
   trans: null,
   dungeonName: 'Mossgate Crypt',
+
+  enterTown() {
+    this.startTransition(() => { this.scene = 'town'; Dungeon.startTown(); },
+      { title: 'BRACKENFORD', sub: 'A walled market town', hint: 'Walk up to people and use E (or USE) to talk · the job board pays for monster hunting' });
+  },
+  leaveTown() {
+    releaseMouse();
+    this.startTransition(() => { this.scene = 'overworld'; Overworld.placeAtTown(); }, { title: 'GREENWATCH VALE', sub: 'The open road', short: true });
+  },
+  weaponBonus() { return this.player.weapon * 2; },
+  drinkPotion() {
+    const p = this.player;
+    if (p.potions <= 0) { this.toast('No potions left. Ysolde in Brackenford sells them.'); return; }
+    if (p.hp >= p.maxHp) { this.toast('You are already at full health.'); return; }
+    p.potions--; p.hp = Math.min(p.maxHp, p.hp + this.POTION_HEAL); Sfx.potion();
+    this.toast(`+${this.POTION_HEAL} health (${p.potions} potion${p.potions === 1 ? '' : 's'} left)`);
+  },
+  toastMsg: null,
+  toast(text) { this.toastMsg = { text, t: 0 }; },
+  drawToast(g, w, h) {
+    const m = this.toastMsg; if (!m) return;
+    const a = clamp(Math.min(m.t / 0.2, (3.2 - m.t) / 0.5), 0, 1);
+    g.save(); g.globalAlpha = a; g.font = 'bold 15px Georgia, serif'; g.textAlign = 'center';
+    const tw = g.measureText(m.text).width + 30, y = h * 0.24;
+    this.drawPanel(g, w / 2 - tw / 2, y - 22, tw, 34);
+    g.fillStyle = '#f0dca0'; g.fillText(m.text, w / 2, y); g.restore();
+  },
+  drawQuests(g, w, h) {
+    const qs = Quests.active; if (!qs.length) return;
+    const x = 16, y = this.touch && this.touch.on ? 132 : 78, lh = 17;
+    this.drawPanel(g, x, y, 250, 24 + qs.length * lh);
+    g.font = 'bold 11px Georgia, serif'; g.fillStyle = '#9a9080'; g.fillText('JOBS', x + 12, y + 16);
+    g.font = '12px Georgia, serif';
+    qs.forEach((q, i) => {
+      const ok = q.have >= q.n;
+      g.fillStyle = ok ? '#7ae08a' : '#d8cfbe';
+      g.fillText(`${ok ? '✓' : '•'} ${q.title}`.slice(0, 30), x + 12, y + 33 + i * lh);
+      g.textAlign = 'right'; g.fillText(`${q.have}/${q.n}`, x + 238, y + 33 + i * lh); g.textAlign = 'left';
+    });
+  },
+  dialog: false,
+  openDialog() {
+    if (!this.dialog) { this.dialog = true; input.keys = {}; touch.stick = touch.look = null; touch.attackHeld = null; releaseMouse(); }
+    $('dlg').classList.add('open');
+  },
+  closeDialog() {
+    this.dialog = false; $('dlg').classList.remove('open'); last = performance.now(); this.save();
+    if (!touch.on) lockMouse();
+  },
+  save() {
+    try { localStorage.setItem('delve.save', JSON.stringify({ v: 1, player: this.player, quests: Quests.save() })); } catch (e) { /* storage full or blocked */ }
+  },
+  load() {
+    try {
+      const d = JSON.parse(localStorage.getItem('delve.save') || 'null');
+      if (!d) return;
+      Object.assign(this.player, d.player || {});
+      Quests.load(d.quests); Quests.fill();
+    } catch (e) { /* ignore a broken save */ }
+  },
 
   enterDungeon() {
     this.startTransition(() => { this.scene = 'dungeon'; Dungeon.start(1); },
@@ -32,7 +93,7 @@ const Game = {
       Overworld.placeAtCamp();
     }, { title: 'YOU HAVE FALLEN', sub: 'You wake beside the campfire, lighter of purse.', red: true });
   },
-  startTransition(mid, card) { if (!this.trans) this.trans = { stage: 'out', t: 0, mid, card }; },
+  startTransition(mid, card) { if (!this.trans) this.trans = { stage: 'out', t: 0, mid: () => { mid(); this.save(); }, card }; },
 
   drawPanel(g, x, y, w, h) {
     g.fillStyle = 'rgba(14,11,9,0.78)'; g.fillRect(x, y, w, h);
@@ -54,6 +115,8 @@ const Game = {
 };
 
 function releaseMouse() { if (document.pointerLockElement) document.exitPointerLock(); }
+function lockMouse() { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { /* not available */ } }
+const firstPerson = () => Game.scene === 'dungeon' || Game.scene === 'town';
 
 let dpr = 1;
 function resize() {
@@ -80,9 +143,7 @@ canvas.addEventListener('mousemove', e => {
 canvas.addEventListener('mousedown', e => {
   Sfx.unlock();
   if (e.button !== 0) return;
-  if (Game.scene === 'dungeon' && !input.locked && !Game.trans) {
-    try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { /* not available */ }
-  }
+  if (firstPerson() && !input.locked && !Game.trans && !Game.dialog) lockMouse();
   input.clicks.push({ x: e.offsetX, y: e.offsetY });
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -94,19 +155,21 @@ document.addEventListener('pointerlockchange', () => { input.locked = document.p
 const touch = { on: false, stick: null, look: null, taps: {} };
 Game.touch = touch;
 function touchButtons() {
-  const r = Math.min(64, ch * 0.15);
+  const r = Math.min(64, ch * 0.15), town = Game.scene === 'town';
   return {
-    attack: { x: cw - r - 28, y: ch - r - 40, r },
-    use: { x: cw - r * 2 - 70, y: ch - r * 0.7 - 30, r: r * 0.7 },
+    attack: town ? null : { x: cw - r - 28, y: ch - r - 40, r },
+    use: town ? { x: cw - r - 28, y: ch - r - 40, r: r * 0.85 } : { x: cw - r * 2 - 70, y: ch - r * 0.7 - 30, r: r * 0.7 },
+    potion: town ? null : { x: cw - r * 0.55 - 22, y: ch - r * 2 - 82, r: r * 0.55 },
   };
 }
 const inCircle = (t, b) => Math.hypot(t.clientX - b.x, t.clientY - b.y) < b.r * 1.15;
 canvas.addEventListener('touchstart', e => {
   e.preventDefault(); Sfx.unlock(); touch.on = true;
   for (const t of e.changedTouches) {
-    if (Game.scene !== 'dungeon') { touch.taps[t.identifier] = { x: t.clientX, y: t.clientY }; input.mx = t.clientX; input.my = t.clientY; continue; }
+    if (!firstPerson()) { touch.taps[t.identifier] = { x: t.clientX, y: t.clientY }; input.mx = t.clientX; input.my = t.clientY; continue; }
     const b = touchButtons();
-    if (inCircle(t, b.attack)) { input.pressed.Space = true; touch.attackHeld = t.identifier; continue; }
+    if (b.attack && inCircle(t, b.attack)) { input.pressed.Space = true; touch.attackHeld = t.identifier; continue; }
+    if (b.potion && inCircle(t, b.potion)) { input.pressed.KeyQ = true; continue; }
     if (Dungeon.canUse() && inCircle(t, b.use)) { input.pressed.KeyE = true; continue; }
     if (t.clientX < cw * 0.45 && !touch.stick) touch.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
     else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX };
@@ -147,7 +210,7 @@ function readStick() {
   input.stickX = dx; input.stickY = dy;
 }
 function drawTouchControls() {
-  if (!touch.on || Game.scene !== 'dungeon' || Game.trans) return;
+  if (!touch.on || !firstPerson() || Game.trans || Game.dialog) return;
   const R = Math.min(70, ch * 0.16);
   ctx.save();
   if (touch.stick) {
@@ -167,8 +230,9 @@ function drawTouchControls() {
     ctx.fillStyle = '#f0dca0'; ctx.font = `bold ${Math.round(c.r * 0.34)}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(label, c.x, c.y);
   };
-  btn(b.attack, 'SWING', touch.attackHeld != null);
-  if (Dungeon.canUse()) btn(b.use, 'USE', false);
+  if (b.attack) btn(b.attack, 'SWING', touch.attackHeld != null);
+  if (b.potion) btn(b.potion, 'POTION ' + Game.player.potions, false);
+  if (Dungeon.canUse()) btn(b.use, Game.scene === 'town' ? (Dungeon.look ? 'TALK' : 'LEAVE') : 'USE', false);
   ctx.restore();
 }
 function drawRotateHint() {
@@ -188,7 +252,7 @@ Game.paused = false;
 function pauseGame() {
   if (Game.paused) return;
   Game.paused = true; Game.pausedAt = performance.now(); input.keys = {}; touch.stick = touch.look = null; touch.attackHeld = null;
-  $('pWhere').textContent = Game.scene === 'dungeon' ? `${Game.dungeonName} — level ${Dungeon.level}` : 'Greenwatch Vale';
+  $('pWhere').textContent = Game.scene === 'dungeon' ? `${Game.dungeonName} — level ${Dungeon.level}` : Game.scene === 'town' ? 'Brackenford' : 'Greenwatch Vale';
   $('pMsg').textContent = '';
   $('pause').classList.add('open');
   releaseMouse();
@@ -197,16 +261,24 @@ function resumeGame() {
   if (!Game.paused) return;
   Game.paused = false; $('pause').classList.remove('open');
   last = performance.now();
-  if (Game.scene === 'dungeon' && !touch.on) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { /* not available */ } }
+  if (firstPerson() && !touch.on && !Game.dialog) lockMouse();
 }
 $('pauseBtn').addEventListener('click', e => { e.stopPropagation(); Sfx.unlock(); Game.paused ? resumeGame() : pauseGame(); });
 $('pResume').addEventListener('click', resumeGame);
 function soundLabel() { $('pSound').textContent = 'Sound: ' + (Sfx.muted ? 'off' : 'on'); }
 $('pSound').addEventListener('click', () => { Sfx.muted = !Sfx.muted; localStorage.setItem('delve.muted', Sfx.muted ? '1' : '0'); soundLabel(); });
 soundLabel();
+window.addEventListener('keydown', e => {
+  if (!Game.dialog || Game.paused) return;
+  if (e.code === 'Escape') { Town.close(); e.stopImmediatePropagation(); return; }
+  const n = parseInt(e.key, 10), b = document.querySelectorAll('#dOpts button')[n - 1];
+  if (b && !b.disabled) b.click();
+}, true);
 window.addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (!Game.paused) pauseGame(); else if (performance.now() - Game.pausedAt > 350) resumeGame(); } });
-document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && Game.scene === 'dungeon' && !Game.trans && !Game.paused) pauseGame(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && firstPerson() && !Game.trans && !Game.paused && !Game.dialog) pauseGame(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { Game.save(); pauseGame(); } });
+window.addEventListener('pagehide', () => Game.save());
+Game.load();
 
 // compare version.json on the server with the one this copy started with
 let BUILD = {};
@@ -270,11 +342,14 @@ function frame(now) {
   input.attack = input.clicks.length > 0 || !!input.pressed.Space;
   if (touch.attackHeld != null) input.attack = true;   // hold SWING to keep swinging
   readStick();
-  const inp = busy || Game.paused ? null : input;
+  const frozen = Game.paused || Game.dialog;
+  const inp = busy || frozen ? null : input;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (drawRotateHint()) { input.pressed = {}; input.clicks = []; input.mouseDX = 0; requestAnimationFrame(frame); return; }
   if (Game.scene === 'overworld') { if (!Game.paused) Overworld.update(dt, inp, cw, ch); Overworld.render(ctx, cw, ch); }
-  else { if (!Game.paused) Dungeon.update(dt, inp); Dungeon.render(ctx, cw, ch); }
+  else { if (!frozen) Dungeon.update(dt, inp); else if (Game.dialog) Dungeon.tick(dt); Dungeon.render(ctx, cw, ch); }
+  if (Game.toastMsg && !frozen) { Game.toastMsg.t += dt; if (Game.toastMsg.t > 3.2) Game.toastMsg = null; }
+  if (firstPerson() && !Game.trans) Game.drawToast(ctx, cw, ch);
   if (!Game.paused) { drawTouchControls(); updateTrans(dt); }
   drawTrans();
   input.pressed = {}; input.clicks = []; input.mouseDX = 0;

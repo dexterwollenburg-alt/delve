@@ -8,6 +8,7 @@ const Overworld = (() => {
   let ground = null, OX = 0, OY = 0;
   const CRYPT = { x: 21, y: 8, ax: 22, ay: 10 };   // 2x2 footprint, door faces +y; approach tile (22,10)
   const CAMP = { x: 7, y: 24 };
+  const TOWN = { x: 21, y: 20, ax: 22, ay: 23 };   // 3x3 walled town, gate on the +y side
   const pl = { x: 8.5, y: 23.5, path: [], anim: 0, flip: false, moving: false, onArrive: null };
   const cam = { x: 0, y: 0, snap: true };
   const heroFrames = [Art.hero(0), Art.hero(1), Art.hero(2)];
@@ -22,10 +23,12 @@ const Overworld = (() => {
     const t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0, 1);
     return Math.hypot(px - ax - dx * t, py - ay - dy * t);
   }
+  const WP2 = [[14.5, 19.5], [17.5, 21.5], [20, 23.4], [22.5, 23.6]];
   const WP = [[8.5, 23.5], [11.5, 21.5], [14.5, 19.5], [16.5, 16], [19, 13], [22.5, 10.5]];
   function pathDist(x, y) {
     let m = 1e9;
     for (let i = 0; i < WP.length - 1; i++) m = Math.min(m, segDist(x, y, WP[i][0], WP[i][1], WP[i + 1][0], WP[i + 1][1]));
+    for (let i = 0; i < WP2.length - 1; i++) m = Math.min(m, segDist(x, y, WP2[i][0], WP2[i][1], WP2[i + 1][0], WP2[i + 1][1]));
     return m;
   }
 
@@ -40,11 +43,16 @@ const Overworld = (() => {
       if (t !== WATER && pathDist(cx, cy) < 0.8) t = PATH;
       if (Math.hypot(cx - ccx, cy - ccy) < 3.2) t = STONE;
       if (Math.hypot(cx - CAMP.x - 0.5, cy - CAMP.y - 0.5) < 1.9) t = PATH;
+      if (x >= TOWN.x && x < TOWN.x + 3 && y >= TOWN.y && y < TOWN.y + 3) t = STONE;
       tiles[i] = t;
       if (t === WATER) block[i] = 1;
     }
     objs.push({ type: 'crypt', x: CRYPT.x, y: CRYPT.y, depth: CRYPT.x + CRYPT.y + 2, label: 'Mossgate Crypt', hint: 'Click to enter' });
     for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) block[(CRYPT.y + dy) * N + CRYPT.x + dx] = 1;
+    objs.push({ type: 'town', x: TOWN.x, y: TOWN.y, depth: TOWN.x + TOWN.y + 3, label: 'Brackenford', hint: 'Market town · shops and a job board' });
+    for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) block[(TOWN.y + dy) * N + TOWN.x + dx] = 1;
+    objs.push({ type: 'sign', x: 20, y: 24, depth: 44, label: 'Signpost', hint: '"Brackenford. Travellers welcome."' });
+    block[24 * N + 20] = 1;
     objs.push({ type: 'camp', x: CAMP.x, y: CAMP.y, depth: CAMP.x + CAMP.y + 1, label: 'Campfire', hint: 'You respawn here' });
     block[CAMP.y * N + CAMP.x] = 1;
     objs.push({ type: 'sign', x: 24, y: 11, depth: 36, label: 'Weathered sign', hint: '"Mossgate Crypt. Turn back, traveller."' });
@@ -56,7 +64,8 @@ const Overworld = (() => {
       const cx = x + 0.5, cy = y + 0.5;
       const edge = Math.min(x, y, N - 1 - x, N - 1 - y);
       const dp = pathDist(cx, cy), dc = Math.hypot(cx - CAMP.x - 0.5, cy - CAMP.y - 0.5), dk = Math.hypot(cx - ccx, cy - ccy);
-      const clear = dp > 1.7 && dc > 3.2 && dk > 3.8;
+      const dt_ = Math.hypot(cx - TOWN.x - 1.5, cy - TOWN.y - 1.5);
+      const clear = dp > 1.7 && dc > 3.2 && dk > 3.8 && dt_ > 3.4;
       const p = !clear ? 0 : edge < 2 ? 0.9 : edge < 4 ? 0.5 : 0.07;
       const roll = r();
       if (roll < p) { objs.push({ type: 'tree', x, y, depth: x + y + 1, s: 0.8 + r() * 0.45, pine: r() < 0.4, v: r() }); block[i] = 1; }
@@ -252,6 +261,73 @@ const Overworld = (() => {
       glow(g, p[0], p[1] - 6, 34, 0.35 + Math.sin(time * 9 + i) * 0.05);
     });
   }
+  // ---------- Brackenford (walled town) ----------
+  const P3 = (x, y, z) => { const p = iso(x, y); return [p[0], p[1] - z]; };
+  function shade(hex, k) {
+    const n = parseInt(hex.slice(1), 16), f = c => clamp(Math.round(c * k), 0, 255);
+    return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  }
+  function box(g, x0, y0, x1, y1, h, col, hl) {
+    const k = hl ? 1.12 : 1;
+    poly(g, [P3(x0, y1, 0), P3(x1, y1, 0), P3(x1, y1, h), P3(x0, y1, h)], shade(col, 0.92 * k));   // front-left face
+    poly(g, [P3(x1, y1, 0), P3(x1, y0, 0), P3(x1, y0, h), P3(x1, y1, h)], shade(col, 0.72 * k));   // front-right face
+    poly(g, [P3(x0, y0, h), P3(x1, y0, h), P3(x1, y1, h), P3(x0, y1, h)], shade(col, 1.08 * k));   // top
+  }
+  function wall(g, x0, y0, x1, y1, h, hl) {
+    box(g, x0, y0, x1, y1, h, '#8e877c', hl);
+    // crenellations along the longer side
+    const alongX = x1 - x0 > y1 - y0, len = alongX ? x1 - x0 : y1 - y0, n = Math.max(1, Math.round(len / 0.32));
+    for (let i = 0; i < n; i += 2) {
+      const a = i / n, b = (i + 1) / n;
+      if (alongX) box(g, x0 + len * a, y0, x0 + len * b, y1, h + 5, '#8e877c', hl);
+      else box(g, x0, y0 + len * a, x1, y0 + len * b, h + 5, '#8e877c', hl);
+    }
+  }
+  function house(g, x0, y0, x1, y1, h, roofCol, hl) {
+    box(g, x0, y0, x1, y1, h, '#d8c8a4', hl);
+    // timber beams + windows on the front faces
+    g.strokeStyle = '#5a3c26'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(...P3(x0, y1, h * 0.5)); g.lineTo(...P3(x1, y1, h * 0.5)); g.lineTo(...P3(x1, y0, h * 0.5)); g.stroke();
+    g.beginPath(); g.moveTo(...P3(x1, y1, 0)); g.lineTo(...P3(x1, y1, h)); g.stroke();
+    const win = (p) => { g.fillStyle = '#2e3a46'; g.fillRect(p[0] - 2, p[1] - 3, 4, 4); g.fillStyle = '#ffd870'; g.fillRect(p[0] - 1, p[1] - 2, 1, 1); };
+    win(P3((x0 + x1) / 2, y1, h * 0.75)); win(P3(x1, (y0 + y1) / 2, h * 0.75));
+    g.fillStyle = '#4a3020'; { const p = P3(x0 + (x1 - x0) * 0.3, y1, 0); g.fillRect(p[0] - 2, p[1] - 8, 4, 8); }
+    // gable roof, ridge along x
+    const ym = (y0 + y1) / 2, rh = (y1 - y0) * 16 + 6, o = 0.08;
+    poly(g, [P3(x0 - o, y0 - o, h), P3(x1 + o, y0 - o, h), P3(x1 + o, ym, h + rh), P3(x0 - o, ym, h + rh)], shade(roofCol, 0.7));
+    poly(g, [P3(x0 - o, y1 + o, h), P3(x1 + o, y1 + o, h), P3(x1 + o, ym, h + rh), P3(x0 - o, ym, h + rh)], shade(roofCol, hl ? 1.1 : 1));
+    poly(g, [P3(x1, y0, h), P3(x1, y1, h), P3(x1, ym, h + rh)], '#c8b894');
+    g.strokeStyle = shade(roofCol, 0.5); g.lineWidth = 1; g.beginPath(); g.moveTo(...P3(x0 - o, ym, h + rh)); g.lineTo(...P3(x1 + o, ym, h + rh)); g.stroke();
+  }
+  function drawTown(g, o) {
+    const x0 = TOWN.x, y0 = TOWN.y, x1 = x0 + 3, y1 = y0 + 3, hl = hoverObj === o, t = 0.22, h = 20;
+    g.fillStyle = 'rgba(0,0,0,0.22)'; { const c = iso(x0 + 1.5, y0 + 1.5); g.beginPath(); g.ellipse(c[0] + 8, c[1] + 6, 110, 52, 0, 0, 7); g.fill(); }
+    // back walls and towers
+    wall(g, x0, y0, x1, y0 + t, h, hl); wall(g, x0, y0, x0 + t, y1, h, hl);
+    box(g, x0 - 0.1, y0 - 0.1, x0 + 0.35, y0 + 0.35, 32, '#7e776c', hl);
+    // houses, back to front
+    house(g, x0 + 0.35, y0 + 0.4, x0 + 1.35, y0 + 1.15, 16, '#a8483a', hl);
+    house(g, x0 + 1.6, y0 + 0.35, x0 + 2.7, y0 + 1.2, 20, '#6a4a8a', hl);
+    house(g, x0 + 0.4, y0 + 1.55, x0 + 1.2, y0 + 2.45, 15, '#a8483a', hl);
+    // little square with the well
+    { const c = P3(x0 + 1.75, y0 + 1.9, 0); g.fillStyle = '#6c6860'; g.beginPath(); g.ellipse(c[0], c[1], 5, 2.5, 0, 0, 7); g.fill(); g.fillStyle = '#3a5a78'; g.beginPath(); g.ellipse(c[0], c[1] - 1, 3, 1.4, 0, 0, 7); g.fill(); }
+    house(g, x0 + 2.05, y0 + 1.55, x0 + 2.7, y0 + 2.5, 17, '#8a6a3a', hl);
+    box(g, x1 - 0.35, y0 - 0.1, x1 + 0.1, y0 + 0.35, 32, '#7e776c', hl);
+    box(g, x0 - 0.1, y1 - 0.35, x0 + 0.35, y1 + 0.1, 32, '#7e776c', hl);
+    // front walls with the gatehouse
+    wall(g, x1 - t, y0, x1, y1, h, hl);
+    wall(g, x0, y1 - t, x0 + 1.15, y1, h, hl);
+    wall(g, x0 + 1.85, y1 - t, x1, y1, h, hl);
+    box(g, x0 + 1.15, y1 - 0.35, x0 + 1.85, y1 + 0.05, 30, '#857e73', hl);
+    const arch = []; for (let i = 0; i <= 10; i++) { const a = Math.PI * i / 10; arch.push(P3(x0 + 1.5 - Math.cos(a) * 0.2, y1 + 0.05, 12 + Math.sin(a) * 6)); }
+    poly(g, [P3(x0 + 1.3, y1 + 0.05, 0), ...arch, P3(x0 + 1.7, y1 + 0.05, 0)], '#1a140e');
+    // banners
+    [[x0 + 1.25, '#2c4a80'], [x0 + 1.75, '#2c4a80']].forEach(([bx, c]) => { const p = P3(bx, y1 + 0.05, 26); g.fillStyle = c; g.fillRect(p[0] - 2, p[1], 4, 10); g.fillStyle = '#e8c050'; g.fillRect(p[0] - 2, p[1] + 3, 4, 1); });
+    box(g, x1 - 0.35, y1 - 0.35, x1 + 0.1, y1 + 0.1, 34, '#7e776c', hl);
+    // flag on the front tower
+    { const p = P3(x1 - 0.12, y1 - 0.12, 34); g.fillStyle = '#3a2a1c'; g.fillRect(p[0], p[1] - 16, 1.5, 16);
+      const w = Math.sin(time * 4) * 2; poly(g, [[p[0] + 1.5, p[1] - 16], [p[0] + 13, p[1] - 13 + w], [p[0] + 1.5, p[1] - 10]], '#b02828'); }
+  }
   function drawCamp(g, o) {
     const [cx, cy] = iso(o.x + 0.5, o.y + 0.5);
     for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.28; g.fillStyle = i % 2 ? '#7a756e' : '#928c84'; g.beginPath(); g.ellipse(cx + Math.cos(a) * 13, cy + Math.sin(a) * 6.5, 4, 2.8, 0, 0, 7); g.fill(); }
@@ -320,6 +396,8 @@ const Overworld = (() => {
     const c = cryptGeom();
     const crypt = objs[0];
     if (gx > c.L[0] && gx < c.R[0] && gy > c.apexY && gy < c.B[1]) return crypt;
+    const a = iso(TOWN.x, TOWN.y + 3), b = iso(TOWN.x + 3, TOWN.y), top = iso(TOWN.x, TOWN.y)[1] - 50, bot = iso(TOWN.x + 3, TOWN.y + 3)[1] + 4;
+    if (gx > a[0] - 8 && gx < b[0] + 8 && gy > top && gy < bot) return objs[1];
     for (const o of objs) {
       if (o.type !== 'sign' && o.type !== 'camp') continue;
       const [cx, cy] = iso(o.x + 0.5, o.y + 0.5);
@@ -340,6 +418,8 @@ const Overworld = (() => {
         const o = objAt(cgx, cgy);
         if (o && o.type === 'crypt') {
           if (walkTo(CRYPT.ax, CRYPT.ay, () => Game.enterDungeon())) marker = { x: CRYPT.ax, y: CRYPT.ay, t: 0 };
+        } else if (o && o.type === 'town') {
+          if (walkTo(TOWN.ax, TOWN.ay, () => Game.enterTown())) marker = { x: TOWN.ax, y: TOWN.ay, t: 0 };
         } else {
           const [ctx_, cty] = groundToTile(cgx, cgy);
           if (inb(ctx_, cty) && walkTo(ctx_, cty)) marker = { x: ctx_, y: cty, t: 0 };
@@ -385,7 +465,7 @@ const Overworld = (() => {
       ctx.strokeStyle = `rgba(255,220,90,${k})`; ctx.lineWidth = 2; diamondPath(ctx, marker.x, marker.y, (1 - k) * 6); ctx.stroke();
     }
     const vx0 = -ox - 120, vx1 = -ox + cw + 120, vy0 = -oy - 60, vy1 = -oy + ch + 160;
-    const list = objs.filter(o => { const [x, y] = iso(o.x + 0.5, o.y + 0.5); return o.type === 'crypt' || (x > vx0 && x < vx1 && y > vy0 && y < vy1); });
+    const list = objs.filter(o => { const [x, y] = iso(o.x + 0.5, o.y + 0.5); return o.type === 'crypt' || o.type === 'town' || (x > vx0 && x < vx1 && y > vy0 && y < vy1); });
     list.push({ type: 'player', depth: pl.x + pl.y });
     list.sort((a, b) => a.depth - b.depth);
     for (const o of list) {
@@ -393,6 +473,7 @@ const Overworld = (() => {
       else if (o.type === 'rock') drawRock(ctx, o);
       else if (o.type === 'crypt') drawCrypt(ctx, o);
       else if (o.type === 'camp') drawCamp(ctx, o);
+      else if (o.type === 'town') drawTown(ctx, o);
       else if (o.type === 'sign') drawSign(ctx, o);
       else if (o.type === 'player') drawPlayer(ctx);
     }
@@ -407,19 +488,21 @@ const Overworld = (() => {
       ctx.strokeStyle = '#8a6d3b'; ctx.strokeRect(mx + 14.5, my + 10.5, w - 1, 41);
       ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 15px Georgia, serif'; ctx.fillText(hoverObj.label, mx + 24, my + 28);
       ctx.fillStyle = '#c8c0b0'; ctx.font = '13px Georgia, serif'; ctx.fillText(hoverObj.hint, mx + 24, my + 45);
-      Game.canvas.style.cursor = hoverObj.type === 'crypt' ? 'pointer' : 'default';
+      Game.canvas.style.cursor = hoverObj.type === 'crypt' || hoverObj.type === 'town' ? 'pointer' : 'default';
     } else Game.canvas.style.cursor = 'default';
 
     // HUD
-    Game.drawPanel(ctx, 16, 16, 300, 54);
+    Game.drawPanel(ctx, 16, 16, 330, 54);
     ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText('Greenwatch Vale', 30, 39);
-    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText(Game.touch.on ? 'Tap to walk. Tap the crypt to delve.' : 'Click to walk. Click the crypt to delve.', 30, 58);
+    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText(Game.touch.on ? 'Tap to walk. Tap the town or the crypt to go in.' : 'Click to walk. Click the town or the crypt to go in.', 30, 58);
     Game.drawStats(ctx, cw, ch);
+    Game.drawQuests(ctx, cw, ch);
   }
 
   function placeAtCrypt() { pl.x = CRYPT.ax + 0.5; pl.y = CRYPT.ay + 1.5; pl.path = []; pl.onArrive = null; cam.snap = true; }
+  function placeAtTown() { pl.x = TOWN.ax + 0.5; pl.y = TOWN.ay + 1.5; pl.path = []; pl.onArrive = null; cam.snap = true; }
   function placeAtCamp() { pl.x = CAMP.x + 1.5; pl.y = CAMP.y - 0.5; pl.path = []; pl.onArrive = null; cam.snap = true; }
 
   build();
-  return { update, render, placeAtCrypt, placeAtCamp, _pl: pl };
+  return { update, render, placeAtCrypt, placeAtCamp, placeAtTown, _pl: pl };
 })();
