@@ -5,6 +5,13 @@
 <title>Delve (prototype)</title>
 <meta name="claude:search" content="A small first-person dungeon crawler game. Walk an isometric forest map, tap the crypt to enter, then fight pixel-art skeletons and slugs with a sword in a dark stone dungeon and descend level by level. Retro raycaster look, playable with touch controls or keyboard and mouse.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0e0b09">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -12,11 +19,12 @@
 </head>
 <body>
 <canvas id="screen"></canvas>
-<script src="js/util.js"></script>
-<script src="js/sfx.js"></script>
-<script src="js/art.js"></script>
-<script src="js/overworld.js"></script>
-<script src="js/dungeon.js"></script>
-<script src="js/main.js"></script>
+<script src="js/util.js?v=1"></script>
+<script src="js/sfx.js?v=1"></script>
+<script src="js/art.js?v=1"></script>
+<script src="js/overworld.js?v=1"></script>
+<script src="js/dungeon.js?v=1"></script>
+<script src="js/main.js?v=1"></script>
+<script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>
