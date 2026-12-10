@@ -500,10 +500,10 @@ const Dungeon = (() => {
   const ATTACKS = {
     // forehand slash: cocked over the right shoulder, cut across the middle at full reach, carry through low left
     1: [{ u: 0, ...GUARD, e: 'io' },
-        { u: 0.33, p: [0.3, -0.06, 0.5], d: vn([0.55, 0.45, -0.6]), e: 'in' },
-        { u: 0.43, p: [0.1, -0.16, 0.74], d: vn([-0.7, -0.33, 0.62]), e: 'lin' },
-        { u: 0.53, p: [-0.16, -0.36, 0.6], d: vn([-0.75, -0.42, 0.2]), e: 'out' },
-        { u: 0.66, p: [-0.2, -0.42, 0.55], d: vn([-0.8, -0.45, -0.1]), e: 'io' },
+        { u: 0.33, p: [0.36, -0.06, 0.56], d: vn([0.35, 0.65, -0.2]), e: 'in' },
+        { u: 0.43, p: [0.06, -0.16, 0.76], d: vn([-0.55, -0.25, 0.8]), e: 'lin' },
+        { u: 0.53, p: [-0.28, -0.32, 0.66], d: vn([-0.6, -0.4, 0.55]), e: 'out' },
+        { u: 0.66, p: [-0.32, -0.4, 0.6], d: vn([-0.6, -0.48, 0.4]), e: 'io' },
         { u: 1, ...GUARD }],
     // thrust: fist drawn back low, point tipped up; drive it out and up at the foe with the wrist on top
     // (forearm lies behind the fist, see drawArms), hold, recover
@@ -564,7 +564,9 @@ const Dungeon = (() => {
     // in the thrust the forearm lies flat behind the fist (wrist on top), running back to the lower-right corner
     const over = sw.t >= 0 && sw.dir === -1 ? smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.6) / 0.4, 0, 1))) : 0;
     const hx = fr.p[0] + bobX, hy = fr.p[1] + bobY - hs * 0.5, hz = fr.p[2];
-    const sh = [lerp(SHOULDER[0] + bobX, hx + 0.25, over), lerp(SHOULDER[1] + bobY - hs * 0.5, hy + 0.05, over), lerp(SHOULDER[2], hz - 0.45, over)];
+    // in the slash the shoulder turns with the arm (a little torso twist), so the whole arm sweeps across
+    const twist = sw.t >= 0 && sw.dir === 1 ? (hx - GUARD.p[0]) * 0.45 : 0;
+    const sh = [lerp(SHOULDER[0] + bobX + twist, hx + 0.25, over), lerp(SHOULDER[1] + bobY - hs * 0.5, hy + 0.05, over), lerp(SHOULDER[2], hz - 0.45, over)];
     if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: hx, y: hy, z: hz, shoulder: sh }]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
     if (list.length) Viewmodel.draw(g, W, H, list, tint);
