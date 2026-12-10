@@ -100,7 +100,7 @@ const Town = (() => {
   function personThing(id, kind, x, y, name, prompt, extra) {
     const f = Art.folk[kind];
     const t = Object.assign({ id, kind, x, y, h: 0.95, r: 0.32, name, prompt, dot: '#ffd84a', anim: 0 }, extra || {});
-    t.frame = () => (Dungeon.look === t || Town.talking === t) ? f.talk : t.moving ? f.walk[Math.floor(t.anim * 2) & 1] : f.idle;
+    t.frame = () => (Dungeon.look === t || Town.talking === t) ? f.talk : t.moving ? f.walk[Math.floor(t.anim * 4) % f.walk.length] : f.idle;
     return t;
   }
   function propThing(f, x, y, h, r, extra) { return Object.assign({ x, y, h, r, frame: () => f }, extra || {}); }

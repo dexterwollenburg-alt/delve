@@ -47,7 +47,7 @@ const Game = {
     qs.forEach((q, i) => {
       const ok = q.have >= q.n;
       g.fillStyle = ok ? '#7ae08a' : '#d8cfbe';
-      g.fillText(`${ok ? '✓' : '•'} ${q.title}`.slice(0, 30), x + 12, y + 33 + i * lh);
+      g.fillText(`${ok ? '✓' : '•'} ${q.title}`.slice(0, 34), x + 12, y + 33 + i * lh);
       g.textAlign = 'right'; g.fillText(`${q.have}/${q.n}`, x + 238, y + 33 + i * lh); g.textAlign = 'left';
     });
   },

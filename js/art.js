@@ -93,6 +93,39 @@ const Art = (() => {
     return c;
   });
 
+  // ---------- Sprite finishing ----------
+  // Every hand-painted sprite goes through this: a dark outline taken from its own edge colours, light from above
+  // and shade below (so the shapes read as solid in the gloom), and a fine grain like the wall textures.
+  // Colours listed as glow (eyes, flames, runes) are marked with alpha 250: the renderer draws those unfogged.
+  const GLOWS = ['#ff6a2a', '#ff3a2a', '#ff4030', '#d8e8a0', '#9cf0d0', '#c8f0a0', '#ffe040', '#ffb030', '#ff6a18', '#fff0a0', '#e05a18', '#7af0ff', '#3ab0c8'];
+  const hexKey = h => parseInt(h.slice(1), 16);
+  function finish(f, glow, opt) {
+    opt = opt || {};
+    const g = f.canvas.getContext('2d'), w = f.w, h = f.h, im = g.getImageData(0, 0, w, h), d = im.data, src = new Uint8ClampedArray(d);
+    const gs = new Set((glow || []).map(hexKey));
+    const op = i => src[i * 4 + 3] > 128, isGlow = i => gs.has((src[i * 4] << 16) | (src[i * 4 + 1] << 8) | src[i * 4 + 2]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, o = i * 4;
+      if (op(i)) {
+        if (isGlow(i)) { d[o + 3] = 250; continue; }
+        const up = y === 0 || !op(i - w), dn = y === h - 1 || !op(i + w), lf = x === 0 || !op(i - 1), rt = x === w - 1 || !op(i + 1);
+        const dn2 = y >= h - 2 || !op(i + 2 * w);
+        let k = 1 + (up ? 0.2 : 0) + (lf ? 0.07 : 0) - (dn ? 0.24 : dn2 ? 0.1 : 0) - (rt ? 0.15 : 0) + (hash2(x, y, 77 + w) - 0.5) * (opt.grain != null ? opt.grain : 0.12);
+        if (opt.vshade) k *= 1.08 - (y / h) * 0.22;
+        d[o] = src[o] * k; d[o + 1] = src[o + 1] * k; d[o + 2] = src[o + 2] * k;
+      } else if (opt.outline !== false) {
+        let best = -1;
+        for (const j of [y > 0 ? i - w : -1, y < h - 1 ? i + w : -1, x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1]) if (j >= 0 && op(j) && !isGlow(j)) { best = j; break; }
+        if (best < 0) continue;
+        const b = best * 4;
+        d[o] = src[b] * 0.28 + 6; d[o + 1] = src[b + 1] * 0.26 + 5; d[o + 2] = src[b + 2] * 0.26 + 5; d[o + 3] = 255;
+      }
+    }
+    g.putImageData(im, 0, 0);
+    return { w, h, data: new Uint32Array(im.data.buffer.slice(0)), canvas: f.canvas };
+  }
+  const finSet = (set, glow, opt) => { for (const k in set) set[k] = Array.isArray(set[k]) ? set[k].map(f => finish(f, glow, opt)) : finish(set[k], glow, opt); return set; };
+
   // ---------- Monster sprites ----------
   const BONE = '#ddd5bb', BSH = '#a69d83', VOID = '#1c1714', EYE = '#ff6a2a', CLUB = '#6e4a2a', CLUBD = '#45301b', IRON = '#7c7f86';
   function skeleton(o) {
@@ -109,6 +142,13 @@ const Art = (() => {
     p.px(16 + x, 8 + b, VOID); p.rect(14 + x, 10 + b, 4, 1, BONE); p.px(15 + x, 10 + b, VOID); p.px(17 + x, 10 + b, VOID);
     if (o.arm === 'up') {
       p.rect(21 + x, 3 + b, 2, 10, BONE); p.rect(21 + x, 0, 3, 5, CLUB); p.rect(20 + x, 0, 5, 2, CLUBD); p.px(22 + x, 1, IRON);
+    } else if (o.arm === 'mid') {
+      p.rect(21 + x, 9 + b, 2, 5, BONE); p.rect(22 + x, 8 + b, 3, 2, BONE);
+      p.line(24 + x, 8 + b, 28 + x, 3 + b, CLUB, 2); p.rect(26 + x, 0 + b, 5, 5, CLUB); p.rect(26 + x, 0 + b, 5, 1, CLUBD); p.px(28 + x, 2 + b, IRON);
+    } else if (o.arm === 'follow') {
+      p.rect(14 + x, 15 + b, 8, 2, BONE);
+      p.line(15 + x, 17 + b, 7 + x, 26, CLUB, 3);
+      p.rect(1 + x, 26, 8, 5, CLUB); p.rect(1 + x, 26, 8, 1, CLUBD); p.px(3 + x, 28, IRON); p.px(7 + x, 29, IRON);
     } else if (o.arm === 'swing') {
       p.rect(17 + x, 13 + b, 6, 2, BONE);
       p.line(19 + x, 16 + b, 8 + x, 24 + b, CLUB, 3);
@@ -210,6 +250,8 @@ const Art = (() => {
     p.rect(11 + x, 31 - (o.legL || 0), 4, 1, RAGD); p.rect(17 + x, 31 - (o.legR || 0), 4, 1, RAGD);
     const arm = (sx, ex, ey) => { p.line(sx, 11 + b, ex, ey, HUSKD, 3); p.rect(ex - 1, ey - 1, 3, 3, HUSKL); };
     if (o.arm === 'up') { arm(10 + x, 6 + x, 1 + b); arm(22 + x, 26 + x, 1 + b); }
+    else if (o.arm === 'mid') { arm(10 + x, 5 + x, 8 + b); arm(22 + x, 27 + x, 8 + b); }
+    else if (o.arm === 'follow') { arm(10 + x, 19 + x, 26 + b); arm(22 + x, 13 + x, 26 + b); }
     else if (o.arm === 'swing') { arm(10 + x, 13 + x, 22 + b); arm(22 + x, 19 + x, 22 + b); }
     else { arm(10 + x, 6 + x, 16 + b); arm(22 + x, 26 + x, 16 + b); }
     p.ellipse(16 + x, 15 + b, 6.5, 7, HUSKD); p.ellipse(15.3 + x, 14.6 + b, 5.6, 6.4, HUSK);
@@ -233,7 +275,7 @@ const Art = (() => {
     const p = new Painter(32, 32), b = o.bob || 0, puff = o.puff || 0;
     p.line(14, 25 + b, 11 + (o.legL || 0), 31, STALKD, 2); p.line(18, 25 + b, 21 - (o.legR || 0), 31, STALKD, 2);
     p.ellipse(16, 20 + b, 6, 7, STALKD); p.ellipse(15.4, 19.6 + b, 5, 6.4, STALK);
-    const ay = o.arm === 'up' ? 9 : o.arm === 'swing' ? 22 : 18;
+    const ay = o.arm === 'up' ? 9 : o.arm === 'mid' ? 13 : o.arm === 'swing' ? 22 : o.arm === 'follow' ? 27 : 18;
     p.line(10, 17 + b, 6, ay + b, STALKD, 2); p.line(22, 17 + b, 26, ay + b, STALKD, 2);
     p.px(14, 18 + b, GLOW); p.px(17, 18 + b, GLOW); p.rect(15, 21 + b, 2, 1, '#5a4a3a');
     const rx = 12 + puff, cy = 10 + b - puff * 0.5;
@@ -266,7 +308,9 @@ const Art = (() => {
     p.rect(13, 9 + b, 2, 2, '#ffe040'); p.rect(17, 9 + b, 2, 2, '#ffe040'); p.px(14, 10 + b, '#3a1a00'); p.px(17, 10 + b, '#3a1a00');
     p.rect(13, 13 + b, 6, 1, '#3a0a08'); p.px(14, 12 + b, '#f4f0d8'); p.px(17, 12 + b, '#f4f0d8');
     if (o.arm === 'up') { p.line(21, 16 + b, 24, 8 + b, IMPD, 2); flame(p, 24.5, 4.5 + b, 3.6); }
+    else if (o.arm === 'mid') { p.line(21, 16 + b, 25, 12 + b, IMPD, 2); flame(p, 25.5, 9.5 + b, 2.6); }
     else if (o.arm === 'swing') { p.line(21, 16 + b, 18, 23 + b, IMPD, 2); }
+    else if (o.arm === 'follow') { p.line(21, 16 + b, 13, 25 + b, IMPD, 2); p.px(8, 22 + b, F1); p.px(10, 27 + b, F2); p.px(6, 26 + b, F3); }
     else { p.line(21, 16 + b, 24, 20 + b, IMPD, 2); flame(p, 24.5, 21 + b, 1.8); }
     return p.frame();
   }
@@ -288,7 +332,7 @@ const Art = (() => {
         p.px(x, y + b, x > 16 + w * 0.55 ? WRD : (x + y) % 7 === 0 ? WRL : WR);
       }
     }
-    const ay = o.arm === 'up' ? 3 : o.arm === 'swing' ? 20 : 15;
+    const ay = o.arm === 'up' ? 3 : o.arm === 'mid' ? 9 : o.arm === 'swing' ? 20 : o.arm === 'follow' ? 25 : 15;
     for (const sd of [-1, 1]) {
       p.line(16 + sd * 7, 13 + b, 16 + sd * 12, ay + b, WRD, 3);
       p.line(16 + sd * 12, ay + b, 16 + sd * 14, ay + 3 + b, WRL, 1); p.line(16 + sd * 12, ay + b, 16 + sd * 12, ay + 4 + b, WRL, 1);
@@ -332,17 +376,50 @@ const Art = (() => {
     p.rect(10, 12, 4, 2, '#fff0a0');
     return p.frame();
   }
-  // a tall standing stone with glowing runes that pulse upward
-  function waystone(k) {
-    const p = new Painter(24, 40), S = '#5a5e66', SD = '#3a3d44', SL = '#7c818a', G = '#7ad8ff', GL = '#d8f6ff';
-    p.ellipse(12, 37, 9, 2.6, '#2a2c30');
-    p.rect(6, 8, 12, 30, S); p.rect(7, 5, 10, 4, S); p.rect(9, 3, 6, 3, S);
-    p.rect(6, 8, 2, 30, SL); p.rect(16, 8, 2, 30, SD); p.rect(7, 5, 2, 4, SL);
-    p.rect(5, 35, 14, 3, SD);
-    const runes = [[11, 9, 2, 3], [10, 14, 4, 1], [12, 15, 1, 3], [10, 20, 1, 3], [13, 20, 1, 3], [10, 26, 4, 1], [11, 27, 2, 3]];
-    runes.forEach(([x, y, w, h], i) => p.rect(x, y, w, h, (i + k * 2) % 7 < 2 ? GL : G));
-    p.px(12, 1 + (k & 1), GL); p.px(9 - (k & 1), 2, G); p.px(15 + (k & 1), 2, G);
-    return p.frame();
+  // A carved standing stone in the biome's own rock: same texel size as the walls (about 64 per unit), so it sits
+  // in the level instead of on top of it. It is fogged and tinted like the walls; only the runes glow.
+  const wayCache = {};
+  function waystone(key) {
+    if (wayCache[key]) return wayCache[key];
+    const wt = biomes[key].wall;
+    let ar = 0, ag = 0, ab = 0;   // the wall's average stone colour (mortar lines excluded by brightness)
+    let n = 0;
+    for (let i = 0; i < wt.length; i++) { const c = wt[i], r = c & 255, g = (c >> 8) & 255, bb = (c >> 16) & 255; if (r + g + bb < 150) continue; ar += r; ag += g; ab += bb; n++; }
+    ar /= n; ag /= n; ab /= n;
+    const W = 38, H = 60;
+    const frames = [];
+    for (let k = 0; k < 4; k++) {
+      const p = new Painter(W, H), im = p.g.createImageData(W, H), d = new Uint32Array(im.data.buffer);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const cx = x - (W - 1) / 2;
+        let half, kk = 1;
+        if (y >= H - 6) { half = 18 - (y === H - 6 ? 1 : 0); kk = 0.62 + (y === H - 6 ? 0.25 : 0); }      // rough plinth
+        else if (y >= 10) half = 9.5 + (y - 10) * 0.06;                                                    // tapering shaft
+        else { const t = (10 - y); half = 9.5 - t * t * 0.07; if (half < 3) continue; }                    // rounded crown
+        if (Math.abs(cx) > half + (hash2(x, y, 5) - 0.5) * 1.2) continue;
+        const edge = half - Math.abs(cx);
+        kk *= 0.86 + vnoise(x, y, 8, 61) * 0.22 + vnoise(x, y, 4, 62) * 0.1 + hash2(x, y, 63) * 0.08;
+        if (edge < 1.5) kk *= cx < 0 ? 1.18 : 0.7;                 // bevelled edges: lit left, shadowed right
+        else if (cx > half * 0.45) kk *= 0.86;
+        if (y < H - 6 && hash2(x >> 2, y >> 1, 64) > 0.93) kk *= 0.78;   // chisel marks
+        if (y === H - 7) kk *= 0.6;
+        d[y * W + x] = rgb(ar * kk, ag * kk, ab * kk);
+      }
+      // four carved glyphs down the face: a dark groove round a glowing core that pulses upward
+      const GLY = [['01110', '10001', '10101', '00100', '00100', '01010', '10001'], ['10001', '01010', '00100', '11111', '00100', '01010', '10001'],
+        ['00100', '01110', '10101', '00100', '10101', '01110', '00100'], ['11100', '10010', '11100', '10010', '10001', '00010', '00111']];
+      const glowRow = 46 - k * 10;
+      GLY.forEach((rows, gi) => rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
+        if (ch !== '1') return;
+        const x = 16 + rx, y = 13 + gi * 10 + ry;
+        const near = Math.abs(y - glowRow) < 6, c = near ? [200, 248, 255] : [80, 190, 225];
+        d[y * W + x] = (rgb(c[0], c[1], c[2]) & 0x00ffffff | (250 << 24)) >>> 0;
+        for (const [ox, oy] of [[1, 0], [0, 1], [1, 1]]) { const j = (y + oy) * W + x + ox; if ((d[j] >>> 24) !== 250) d[j] = rgb(ar * 0.32, ag * 0.32, ab * 0.32); }
+      })));
+      p.g.putImageData(im, 0, 0);
+      frames.push({ w: W, h: H, data: new Uint32Array(im.data.buffer.slice(0)), canvas: p.c });
+    }
+    return (wayCache[key] = frames);
   }
   function gold() {
     const p = new Painter(16, 16), G = '#e8b830', GD = '#a87818', GL = '#fff0a0';
@@ -387,44 +464,45 @@ const Art = (() => {
 
   const enemies = {
     skeleton: {
-      walk: [skeleton({ legR: 2 }), skeleton({ legL: 2, bob: 1 })],
+      walk: [skeleton({ legR: 2 }), skeleton({ bob: 1 }), skeleton({ legL: 2 }), skeleton({ bob: 1, lean: 0 })],
       idle: skeleton({}),
-      windup: skeleton({ arm: 'up', lean: 1 }),
-      strike: skeleton({ arm: 'swing', lean: -1, bob: 1 }),
+      windup: [skeleton({ arm: 'mid' }), skeleton({ arm: 'up', lean: 1 })],
+      strike: [skeleton({ arm: 'swing', lean: -1, bob: 1 }), skeleton({ arm: 'follow', lean: -2, bob: 1 })],
       dead: [skeletonDead(0), skeletonDead(1)],
     },
     slug: {
-      walk: [slug({ sq: 0 }), slug({ sq: 1 })],
+      walk: [slug({ sq: 0 }), slug({ sq: 0.6 }), slug({ sq: 1.2 }), slug({ sq: 0.6 })],
       idle: slug({ sq: 0.5 }),
-      windup: slug({ rise: 5, sq: -1, mouth: 1 }),
-      strike: slug({ sq: 2, mouth: 2.5 }),
+      windup: [slug({ rise: 2.5, sq: -0.5, mouth: 0.5 }), slug({ rise: 5, sq: -1, mouth: 1 })],
+      strike: [slug({ sq: 2, mouth: 2.5 }), slug({ sq: 1.2, mouth: 1.2 })],
       dead: [slugDead(0), slugDead(1)],
     },
     rat: {
-      walk: [rat({ legL: 2, bob: 1 }), rat({ legR: 2 })], idle: rat({}),
-      windup: rat({ rise: 4, mouth: 1 }), strike: rat({ sq: 2, mouth: 2 }), dead: [ratDead(0), ratDead(1)],
+      walk: [rat({ legL: 2, bob: 1 }), rat({}), rat({ legR: 2 }), rat({ bob: 1 })], idle: rat({}),
+      windup: [rat({ rise: 2 }), rat({ rise: 4, mouth: 1 })], strike: [rat({ sq: 2, mouth: 2 }), rat({ sq: 1, mouth: 1 })], dead: [ratDead(0), ratDead(1)],
     },
     bat: {
-      walk: [bat({ wing: 0 }), bat({ wing: 2, bob: 1 })], idle: bat({ wing: 1 }),
-      windup: bat({ wing: 0, bob: -2, mouth: 1 }), strike: bat({ wing: 2, bob: 2, mouth: 2 }), dead: [batDead(0), batDead(1)],
+      walk: [bat({ wing: 0 }), bat({ wing: 1 }), bat({ wing: 2, bob: 1 }), bat({ wing: 1, bob: 1 })], idle: bat({ wing: 1 }),
+      windup: [bat({ wing: 1, bob: -1 }), bat({ wing: 0, bob: -2, mouth: 1 })], strike: [bat({ wing: 2, bob: 2, mouth: 2 }), bat({ wing: 1, bob: 1, mouth: 1 })], dead: [batDead(0), batDead(1)],
     },
     husk: {
-      walk: [husk({ legR: 2 }), husk({ legL: 2, bob: 1, lean: 1 })], idle: husk({}),
-      windup: husk({ arm: 'up', lean: 1 }), strike: husk({ arm: 'swing', lean: -1, bob: 1 }), dead: [huskDead(0), huskDead(1)],
+      walk: [husk({ legR: 2 }), husk({ bob: 1 }), husk({ legL: 2, lean: 1 }), husk({ bob: 1, lean: 1 })], idle: husk({}),
+      windup: [husk({ arm: 'mid' }), husk({ arm: 'up', lean: 1 })], strike: [husk({ arm: 'swing', lean: -1, bob: 1 }), husk({ arm: 'follow', lean: -1, bob: 1 })], dead: [huskDead(0), huskDead(1)],
     },
     shambler: {
-      walk: [shambler({ legR: 2 }), shambler({ legL: 2, bob: 1 })], idle: shambler({}),
-      windup: shambler({ arm: 'up', puff: 2 }), strike: shambler({ arm: 'swing', spores: 1, bob: 1 }), dead: [shamblerDead(0), shamblerDead(1)],
+      walk: [shambler({ legR: 2 }), shambler({ bob: 1 }), shambler({ legL: 2 }), shambler({ bob: 1 })], idle: shambler({}),
+      windup: [shambler({ arm: 'mid', puff: 1 }), shambler({ arm: 'up', puff: 2 })], strike: [shambler({ arm: 'swing', spores: 1, bob: 1 }), shambler({ arm: 'follow', spores: 1, bob: 1, puff: -1 })], dead: [shamblerDead(0), shamblerDead(1)],
     },
     imp: {
-      walk: [imp({ legR: 2 }), imp({ legL: 2, bob: 1 })], idle: imp({}),
-      windup: imp({ arm: 'up' }), strike: imp({ arm: 'swing', bob: 1 }), dead: [impDead(0), impDead(1)],
+      walk: [imp({ legR: 2 }), imp({ bob: 1 }), imp({ legL: 2 }), imp({ bob: 1 })], idle: imp({}),
+      windup: [imp({ arm: 'mid' }), imp({ arm: 'up' })], strike: [imp({ arm: 'swing', bob: 1 }), imp({ arm: 'follow', bob: 1 })], dead: [impDead(0), impDead(1)],
     },
     wraith: {
-      walk: [wraith({ sway: 0 }), wraith({ sway: 2, bob: 1 })], idle: wraith({ sway: 1 }),
-      windup: wraith({ arm: 'up', bob: -1 }), strike: wraith({ arm: 'swing', bob: 1 }), dead: [wraithDead(0), wraithDead(1)],
+      walk: [wraith({ sway: 0 }), wraith({ sway: 1 }), wraith({ sway: 2, bob: 1 }), wraith({ sway: 3, bob: 1 })], idle: wraith({ sway: 1 }),
+      windup: [wraith({ arm: 'mid' }), wraith({ arm: 'up', bob: -1 })], strike: [wraith({ arm: 'swing', bob: 1 }), wraith({ arm: 'follow', bob: 1 })], dead: [wraithDead(0), wraithDead(1)],
     },
   };
+  for (const k in enemies) finSet(enemies[k], GLOWS);
   // Bosses: a tinted copy of a monster, with a crown for the true bosses (the crown needs 6 more rows on top).
   function variant(set, tint, crown) {
     const one = f => {
@@ -444,7 +522,8 @@ const Art = (() => {
       }
       return p.frame();
     };
-    return { walk: set.walk.map(one), idle: one(set.idle), windup: one(set.windup), strike: one(set.strike), dead: set.dead.map(one) };
+    const m = v => Array.isArray(v) ? v.map(one) : one(v);
+    return { walk: m(set.walk), idle: m(set.idle), windup: m(set.windup), strike: m(set.strike), dead: m(set.dead) };
   }
   const E = enemies;
   Object.assign(E, {
@@ -649,8 +728,9 @@ const Art = (() => {
   for (const k in FOLK) folk[k] = {
     idle: person(FOLK[k], {}),
     talk: person(FOLK[k], { talk: 1, wave: 1 }),
-    walk: [person(FOLK[k], { legR: 2 }), person(FOLK[k], { legL: 2, bob: 1 })],
+    walk: [person(FOLK[k], { legR: 2 }), person(FOLK[k], { bob: 1 }), person(FOLK[k], { legL: 2 }), person(FOLK[k], { bob: 1 })],
   };
+  for (const k in folk) finSet(folk[k], [], { grain: 0.08 });
 
   // ---------- Town props ----------
   function jobBoard() {
@@ -776,8 +856,8 @@ const Art = (() => {
     town: { plainUp, winUp, plainLo, winLo, doorLo, signs, townStone, gateUp, gateLo, cobble, sky, SKYW, SKYH },
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,
-    brazier: [brazier(0), brazier(1), brazier(2)],
-    waystone: [waystone(0), waystone(1), waystone(2), waystone(3)],
+    brazier: [brazier(0), brazier(1), brazier(2)].map(f => finish(f, GLOWS, { grain: 0.06 })),
+    waystone,
     gold: gold(), potion: potion(), bolt: { fire: [bolt('fire', 0), bolt('fire', 1)], ice: [bolt('ice', 0), bolt('ice', 1)], arrow: [arrowTail(0), arrowTail(1)] },
     sword: sword(),
     hero,

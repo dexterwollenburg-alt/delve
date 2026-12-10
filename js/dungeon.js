@@ -142,8 +142,9 @@ const Dungeon = (() => {
       const r = rooms[0];
       let wx = P.x + Math.cos(P.a) * 1.6, wy = P.y + Math.sin(P.a) * 1.6;
       for (let k = 0; k < 80 && (map[tileOf(wx, wy)] !== 0 || solidAt(wx, wy, 0.35) || Math.hypot(wx - P.x, wy - P.y) < 1.2); k++) { wx = r.x + 0.8 + rng() * (r.w - 1.6); wy = r.y + 0.8 + rng() * (r.h - 1.6); }
-      things.push({ kind: 'waystone', x: wx, y: wy, h: 0.95, r: 0.32, name: 'Waystone', prompt: 'Touch the waystone', dot: '#7ad8ff', bright: true,
-        frame: tm => Art.waystone[Math.floor(tm * 4) % 4], use: () => Town.waystone('deep') });
+      const wf = Art.waystone(biome.key);
+      things.push({ kind: 'waystone', x: wx, y: wy, h: 0.95, r: 0.32, name: 'Waystone', prompt: 'Touch the waystone', dot: '#7ad8ff',
+        frame: tm => wf[Math.floor(tm * 3) % 4], use: () => Town.waystone('deep') });
       enemies = enemies.filter(e => e.boss || Math.hypot(e.x - P.x, e.y - P.y) > 9);
     }
     flowTile = -1;
@@ -666,15 +667,15 @@ const Dungeon = (() => {
   let FOGK = 0.125;
   const fogF = d => clamp(1.18 - d * FOGK, 0, 1);
 
+  const step = (v, k) => Array.isArray(v) ? v[Math.min(v.length - 1, Math.max(0, Math.floor(k * v.length)))] : v;
   function enemyFrame(e) {
     const a = Art.enemies[e.art || e.type];
     switch (e.state) {
       case 'dead': return a.dead[e.deadT < 0.22 ? 0 : 1];
-      case 'windup': return a.windup;
-      case 'strike': return a.strike;
-      case 'chase': return a.walk[Math.floor(e.anim) & 1];
-      case 'recover': return a.idle;
-      default: return a.walk[Math.floor(e.anim) & 1];
+      case 'windup': return step(a.windup, e.t / e.d.windup);
+      case 'strike': return step(a.strike, e.t / e.d.strike);
+      case 'recover': return e.t < 0.12 && Array.isArray(a.strike) ? a.strike[a.strike.length - 1] : a.idle;
+      default: return a.walk[Math.floor(e.anim * 2) % a.walk.length];
     }
   }
 
@@ -865,7 +866,7 @@ const Dungeon = (() => {
     for (const e of enemies) list.push({ x: e.x, y: e.y, f: enemyFrame(e), h: e.d.h, z: e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0, flash: e.hurt > 0.06, ref: e });
     for (const b of bolts) { const h = b.mine ? 0.16 : 0.3; list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h, z: 0, az: b.z - h / 2, bright: true }); }
     for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * 0.06, y: e.y - dirY * 0.06, f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
-    for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0, bright: true });
+    for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0 });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt, bright: !!t.bright });
     for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : s.az != null ? s.az : floorAt(s.x, s.y); }
@@ -894,8 +895,9 @@ const Dungeon = (() => {
           if (!town && dbuf[y * W + x] < s.depth) continue;
           const v = Math.min(fh - 1, ((y - top) / sh * fh) | 0);
           const c = data[v * fw + u];
-          if ((c >>> 24) < 128) continue;
-          px[y * W + x] = s.flash ? 0xffd8d8ff
+          const al = c >>> 24;
+          if (al < 128) continue;
+          px[y * W + x] = s.flash ? 0xffd8d8ff : al === 250 && !town ? (c | 0xff000000) >>> 0
             : 0xff000000 | ((((c >> 16) & 255) * ffb + hb) << 16) | ((((c >> 8) & 255) * ffg + hg) << 8) | ((c & 255) * ffr + hr);
         }
       }
@@ -1164,5 +1166,5 @@ const Dungeon = (() => {
     return !!lookThing || (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE));
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _things: () => things, _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();
