@@ -23,6 +23,11 @@ const Viewmodel = (() => {
     for (const [a, b, d, e, k] of [[0, 1, 2, 3, 0], [4, 5, 6, 7, 0], [0, 1, 5, 4, 1], [3, 2, 6, 7, 1], [0, 3, 7, 4, 0], [1, 2, 6, 5, 0]])
       face(p, [c[a], c[b], c[d], c[e]], k && colTop ? colTop : col);
   }
+  // keep the part of a flat polygon between x = a and x = b (for cutting planks)
+  function clipX(poly, a, b) {
+    const cut = (P, keep, X) => { const o = []; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], ip = keep(p[0]), iq = keep(q[0]); if (ip) o.push(p); if (ip !== iq) { const t = (X - p[0]) / (q[0] - p[0]); o.push([X, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]); } } return o; };
+    return cut(cut(poly, x => x >= a, a), x => x <= b, b);
+  }
   // ring of n points around the y axis (an octagonal grip, a round pommel...)
   function ring(y, rx, rz, n) { const r = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; r.push([Math.cos(a) * rx, y, Math.sin(a) * rz]); } return r; }
   function bridge(p, A, B, col) { for (let i = 0; i < A.length; i++) { const j = (i + 1) % A.length; face(p, [A[i], A[j], B[j], B[i]], col); } }
@@ -43,7 +48,7 @@ const Viewmodel = (() => {
     const ful = part([0, 0.4, 0], 'metal');
     face(ful, [[-0.007, 0.07, 0.0115], [0.007, 0.07, 0.0115], [0.006, 0.6, 0.0105], [-0.006, 0.6, 0.0105]], '#7f8a98');
     face(ful, [[-0.007, 0.07, -0.0115], [0.007, 0.07, -0.0115], [0.006, 0.6, -0.0105], [-0.006, 0.6, -0.0105]], '#7f8a98');
-    ful.flat = true; parts.push(ful);
+    ful.bias = 0.002; parts.push(ful);
     // crossguard, with flared ends
     const guard = part([0, 0.02, 0], 'gold');
     box(guard, -0.12, 0.0, -0.022, 0.12, 0.04, 0.022, '#b8902e', '#e6c35c');
@@ -88,8 +93,15 @@ const Viewmodel = (() => {
     const rim = part([0, 0, 0.02], 'metal');
     for (let i = 0; i < N; i++) { const j = (i + 1) % N; face(rim, [rimOut[i], rimOut[j], rimIn[j], rimIn[i]], '#8c929a'); face(rim, [rimOut[i], rimOut[j], back[j], back[i]], '#5e646c'); }
     parts.push(rim);
-    // wooden back
-    const bk = part([0, 0, 0], 'wood'); face(bk, back, '#6a4a2c'); parts.push(bk);
+    // wooden back, in planks, with two leather arm straps and a hand grip (this side faces the player)
+    const bk = part([0, 0, 0], 'wood'), PL = ['#6a4a2c', '#5a3e24', '#74522f', '#62452a', '#6e4c2c'];
+    for (let k = 0; k < 5; k++) { const a = -0.27 + k * 0.108, poly = clipX(back, a, a + 0.108); if (poly.length >= 3) face(bk, poly, PL[k]); }
+    parts.push(bk);
+    const strap = (x0, y0, x1, y1, z0, z1, col, top) => { const q = part([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], 'leather'); box(q, x0, y0, z0, x1, y1, z1, col, top); q.bias = 0.01; parts.push(q); };
+    strap(-0.17, 0.06, 0.17, 0.095, TH, TH + 0.012, '#3e2818', '#5a3a22');
+    strap(-0.15, -0.13, 0.15, -0.095, TH, TH + 0.012, '#3e2818', '#5a3a22');
+    strap(-0.018, -0.1, 0.018, 0.07, TH + 0.012, TH + 0.04, '#5a3a22', '#7a5434');
+    for (const y of [0.0775, -0.1125]) for (const x of [-0.15, 0.15]) strap(x - 0.012, y - 0.012, x + 0.012, y + 0.012, TH + 0.012, TH + 0.018, '#8a7a5a', '#c4a868');
     // gold boss
     const boss = part([0, 0.01, -0.05], 'gold');
     const b0 = ring(0, 0.055, 0.055, 8).map(([x, , z]) => [x, z + 0.01, -0.06]), b1 = ring(0, 0.035, 0.035, 8).map(([x, , z]) => [x, z + 0.01, -0.095]), bt = [0, 0.01, -0.11];
@@ -102,11 +114,13 @@ const Viewmodel = (() => {
 
   // ---------- transform, clip, light, draw ----------
   function xform(v, T) {
-    // scale, roll (z), pitch (x, +p tips +y toward +z), yaw (y), then translate
+    // scale, twist (about the blade), roll (z), pitch (x, +p tips +y toward +z), yaw (y), bank (screen tilt), then translate
     let [x, y, z] = [v[0] * T.s, v[1] * T.s, v[2] * T.s];
-    let c = Math.cos(T.roll), s = Math.sin(T.roll); [x, y] = [x * c + y * s, -x * s + y * c];
+    let c = Math.cos(T.twist || 0), s = Math.sin(T.twist || 0); [x, z] = [x * c + z * s, -x * s + z * c];
+    c = Math.cos(T.roll); s = Math.sin(T.roll); [x, y] = [x * c + y * s, -x * s + y * c];
     c = Math.cos(T.pitch); s = Math.sin(T.pitch); [y, z] = [y * c - z * s, y * s + z * c];
     c = Math.cos(T.yaw); s = Math.sin(T.yaw); [x, z] = [x * c + z * s, -x * s + z * c];
+    c = Math.cos(T.bank || 0); s = Math.sin(T.bank || 0); [x, y] = [x * c + y * s, -x * s + y * c];
     return [x + T.x, y + T.y, z + T.z];
   }
   const NEAR = 0.06;
@@ -139,7 +153,7 @@ const Viewmodel = (() => {
       const m = MAT[f.mat];
       let l = m.amb + m.dif * Math.max(0, dot(n, LIGHT));
       const sp = m.spec * Math.pow(Math.max(0, dot(n, HALF)), m.pow) * 255;
-      out.push({ poly, depth: Math.max(...w.map(v => v[2])) + (p.flat ? -0.002 : 0) + c[2] * 0.001, col: f.col, l, sp });
+      out.push({ poly, depth: Math.max(...w.map(v => v[2])) + -(p.bias || 0) + c[2] * 0.001, col: f.col, l, sp });
     }
   }
 

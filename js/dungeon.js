@@ -161,6 +161,7 @@ const Dungeon = (() => {
   }
   function hurtPlayer(n) {
     const pl = Game.player;
+    if (pl.shieldOn && eq.shield > 0.9) n = Math.max(1, Math.round(n * 0.75));   // the shield takes some of the blow
     pl.hp = Math.max(0, pl.hp - n);
     P.hurt = 0.5; P.shake = 0.3; Sfx.hurt();
     if (pl.hp <= 0) Game.playerDied();
@@ -226,7 +227,7 @@ const Dungeon = (() => {
   // ---------- Update ----------
   function start(n) {
     mode = 'dungeon'; things = []; lookThing = null;
-    generate(n); sw.t = -1; sw.queued = false; P.hurt = 0; P.shake = 0; time = 0;
+    generate(n); sw.t = -1; sw.queued = false; eq.sword = Game.player.swordOn ? 1 : 0; eq.shield = Game.player.shieldOn ? 1 : 0; P.hurt = 0; P.shake = 0; time = 0;
     Quests.onDepth(n);
   }
   function startTown(at) {
@@ -290,8 +291,11 @@ const Dungeon = (() => {
       return;
     }
     if (input.pressed.KeyQ) Game.drinkPotion();
-    // sword
-    if (input.attack) { if (sw.t < 0) startSwing(); else if (sw.t > SW_DUR * 0.4) sw.queued = true; }
+    // sword (only while drawn)
+    updateEquip(dt);
+    const armed = Game.player.swordOn && eq.sword > 0.95;
+    if (input.attack && !armed && eq.nag <= 0) { eq.nag = 2; Game.toast(Game.touch.on ? 'Tap SWORD to draw your blade' : 'Press 1 to draw your sword'); }
+    if (input.attack && armed) { if (sw.t < 0) startSwing(); else if (sw.t > SW_DUR * 0.4) sw.queued = true; }
     if (sw.t >= 0) {
       const prev = sw.t; sw.t += dt;
       if (prev < SW_HIT && sw.t >= SW_HIT) doHit();
@@ -482,18 +486,20 @@ const Dungeon = (() => {
   }
 
   // ---------- 3D sword + shield (see viewmodel.js) ----------
-  // Two alternating attacks, both driven out in front: an overhead chop, then a straight thrust.
-  const IDLE = { x: 0.25, y: -0.3, z: 0.66, pitch: 0.3, yaw: -0.15, roll: -0.2 };
+  // Two alternating attacks, both driven out and down toward the foe: an overhead chop that leads with
+  // the edge (twist turns the edge into the cut), then a straight thrust. bank tilts the chop into a diagonal.
+  const EDGE = Math.PI / 2;
+  const IDLE = { x: 0.25, y: -0.3, z: 0.66, pitch: 0.4, yaw: -0.15, roll: -0.2, twist: 0.3, bank: 0 };
   const ATTACKS = {
     1: { keys: [0, 0.38, 0.52, 0.68, 1], poses: [IDLE,
-      { x: 0.3, y: 0.0, z: 0.66, pitch: -0.3, yaw: -0.1, roll: 0.45 },       // raised high, blade back over the shoulder
-      { x: 0.13, y: -0.22, z: 0.6, pitch: 1.2, yaw: -0.1, roll: -0.62 },        // driven down and forward to the centre
-      { x: 0.11, y: -0.26, z: 0.6, pitch: 1.3, yaw: -0.1, roll: -0.72 },           // brief hold on the follow-through
+      { x: 0.32, y: 0.0, z: 0.58, pitch: -0.3, yaw: -0.45, roll: 0, twist: EDGE, bank: 0.25 },         // raised high, edge forward
+      { x: 0.24, y: -0.2, z: 0.47, pitch: 1.62, yaw: -0.5, roll: 0, twist: EDGE, bank: 0.25 },   // cut down and out, point toward the foe
+      { x: 0.22, y: -0.22, z: 0.48, pitch: 1.68, yaw: -0.5, roll: 0, twist: EDGE, bank: 0.25 },   // brief hold on the follow-through
       IDLE] },
     [-1]: { keys: [0, 0.36, 0.5, 0.66, 1], poses: [IDLE,
-      { x: 0.3, y: -0.31, z: 0.42, pitch: 1.3, yaw: -0.4, roll: 0.3 },             // pulled back, point aimed ahead
-      { x: 0.17, y: -0.22, z: 0.66, pitch: 1.32, yaw: -0.42, roll: 0.3 },         // lunge straight out
-      { x: 0.18, y: -0.23, z: 0.63, pitch: 1.32, yaw: -0.42, roll: 0.3 },
+      { x: 0.3, y: -0.28, z: 0.34, pitch: 1.6, yaw: -0.5, roll: 0, twist: EDGE, bank: 0 },       // pulled back, point aimed ahead
+      { x: 0.2, y: -0.21, z: 0.6, pitch: 1.62, yaw: -0.45, roll: 0, twist: EDGE, bank: 0 },       // lunge out and slightly down
+      { x: 0.2, y: -0.22, z: 0.57, pitch: 1.62, yaw: -0.45, roll: 0, twist: EDGE, bank: 0 },
       IDLE] },
   };
   const easeOut = t => 1 - (1 - t) ** 3;
@@ -507,14 +513,26 @@ const Dungeon = (() => {
     for (const k in a) o[k] = lerp(a[k], b[k], t);
     return o;
   }
+  // equip: 1 = sword, 2 = shield. vis slides each one up into view / down out of it.
+  const eq = { sword: 1, shield: 1, nag: 0 };
+  function updateEquip(dt) {
+    const pl = Game.player;
+    if (input.pressed.Digit1) { pl.swordOn = !pl.swordOn; if (!pl.swordOn) { sw.t = -1; sw.queued = false; } Sfx.step(); Game.toast(pl.swordOn ? 'Sword drawn' : 'Sword sheathed'); }
+    if (input.pressed.Digit2) { pl.shieldOn = !pl.shieldOn; Sfx.step(); Game.toast(pl.shieldOn ? 'Shield raised (blocks 25% of damage)' : 'Shield slung on your back'); }
+    eq.sword = clamp(eq.sword + (pl.swordOn ? 1 : -1) * dt * 4, 0, 1);
+    eq.shield = clamp(eq.shield + (pl.shieldOn ? 1 : -1) * dt * 4, 0, 1);
+    eq.nag = Math.max(0, eq.nag - dt);
+  }
   function drawArms(g, flick) {
     const walk = P.moving ? Math.sin(P.bob) : 0, bobX = walk * 0.018, bobY = -Math.abs(walk) * 0.025;
     const s = swordPose(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
     const brace = sw.t >= 0 ? Math.sin(Math.PI * clamp(u * 1.4, 0, 1)) : 0;    // shield tucks in while you strike
-    const sword = { ...s, s: 0.62, x: s.x + bobX, y: s.y + bobY };
-    const shield = { x: -0.4 - brace * 0.06 + bobX * 0.7, y: -0.24 - brace * 0.07 + bobY, z: 0.9, pitch: 0.12, yaw: -0.5 + brace * 0.15, roll: 0.1, s: 0.72 };
+    const hs = 1 - eq.sword, hd = 1 - eq.shield, list = [];
+    // the back of the shield faces you (planks, straps, grip); its painted face points out at the foe
+    if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - brace * 0.04 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.06 - hd * 0.45 + bobY, z: 0.72, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45 + brace * 0.12, roll: 0.12, s: 0.72 }]);
+    if (eq.sword > 0.01) list.push(['sword', { ...s, s: 0.62, x: s.x + bobX, y: s.y + bobY - hs * 0.5, pitch: s.pitch + hs * 0.5 }]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
-    Viewmodel.draw(g, W, H, [['shield', shield], ['sword', sword]], tint);
+    if (list.length) Viewmodel.draw(g, W, H, list, tint);
   }
 
   function drawOverlay(ctx, cw, ch, dirX, dirY) {
@@ -572,7 +590,7 @@ const Dungeon = (() => {
     Game.drawQuests(ctx, cw, ch);
     if (!Game.input.locked && !Game.touch.on) {
       ctx.font = '13px Georgia, serif'; ctx.fillStyle = 'rgba(230,220,200,0.7)'; ctx.textAlign = 'center';
-      ctx.fillText(mode === 'town' ? 'Click to capture the mouse for looking · WASD move · Arrows turn · E talk / read / leave' : 'Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · E use · Q drink potion', cw / 2, ch - 14);
+      ctx.fillText(mode === 'town' ? 'Click to capture the mouse for looking · WASD move · Arrows turn · E talk / read / leave' : 'Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · 1 sword · 2 shield · E use · Q potion', cw / 2, ch - 14);
       ctx.textAlign = 'left';
     }
   }

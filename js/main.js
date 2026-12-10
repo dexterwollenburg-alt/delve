@@ -6,7 +6,7 @@ let cw = 0, ch = 0;
 
 const Game = {
   canvas, input,
-  player: { hp: 30, maxHp: 30, gold: 0, weapon: 0, armour: 0, potions: 1 },
+  player: { hp: 30, maxHp: 30, gold: 0, weapon: 0, armour: 0, potions: 1, swordOn: true, shieldOn: true },
   POTION_MAX: 5, POTION_HEAL: 15,
   scene: 'overworld',
   trans: null,
@@ -160,6 +160,8 @@ function touchButtons() {
     attack: town ? null : { x: cw - r - 28, y: ch - r - 40, r },
     use: town ? { x: cw - r - 28, y: ch - r - 40, r: r * 0.85 } : { x: cw - r * 2 - 70, y: ch - r * 0.7 - 30, r: r * 0.7 },
     potion: town ? null : { x: cw - r * 0.55 - 22, y: ch - r * 2 - 82, r: r * 0.55 },
+    sword: town ? null : { x: cw - r * 1.75 - 32, y: ch - r * 2 - 82, r: r * 0.55 },
+    shield: town ? null : { x: cw - r * 2.95 - 42, y: ch - r * 2 - 82, r: r * 0.55 },
   };
 }
 const inCircle = (t, b) => Math.hypot(t.clientX - b.x, t.clientY - b.y) < b.r * 1.15;
@@ -170,6 +172,8 @@ canvas.addEventListener('touchstart', e => {
     const b = touchButtons();
     if (b.attack && inCircle(t, b.attack)) { input.pressed.Space = true; touch.attackHeld = t.identifier; continue; }
     if (b.potion && inCircle(t, b.potion)) { input.pressed.KeyQ = true; continue; }
+    if (b.sword && inCircle(t, b.sword)) { input.pressed.Digit1 = true; continue; }
+    if (b.shield && inCircle(t, b.shield)) { input.pressed.Digit2 = true; continue; }
     if (Dungeon.canUse() && inCircle(t, b.use)) { input.pressed.KeyE = true; continue; }
     if (t.clientX < cw * 0.45 && !touch.stick) touch.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
     else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX };
@@ -232,6 +236,8 @@ function drawTouchControls() {
   };
   if (b.attack) btn(b.attack, 'SWING', touch.attackHeld != null);
   if (b.potion) btn(b.potion, 'POTION ' + Game.player.potions, false);
+  if (b.sword) btn(b.sword, 'SWORD', Game.player.swordOn);
+  if (b.shield) btn(b.shield, 'SHIELD', Game.player.shieldOn);
   if (Dungeon.canUse()) btn(b.use, Game.scene === 'town' ? (Dungeon.look ? 'TALK' : 'LEAVE') : 'USE', false);
   ctx.restore();
 }
