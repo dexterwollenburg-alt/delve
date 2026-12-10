@@ -1,7 +1,7 @@
 'use strict';
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
-const input = { keys: {}, pressed: {}, clicks: [], mx: 0, my: 0, mouseDX: 0, locked: false, attack: false };
+const input = { keys: {}, pressed: {}, clicks: [], mx: 0, my: 0, mouseDX: 0, locked: false, attack: false, stickX: 0, stickY: 0 };
 let cw = 0, ch = 0;
 
 const Game = {
@@ -39,7 +39,7 @@ const Game = {
     g.strokeStyle = '#6d5530'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   },
   drawStats(g, w, h) {
-    const p = this.player, x = 16, y = h - 62;
+    const p = this.player, x = 16, y = this.touch && this.touch.on ? 78 : h - 62;
     this.drawPanel(g, x, y, 250, 46);
     g.fillStyle = '#2a0f0f'; g.fillRect(x + 12, y + 12, 160, 14);
     g.fillStyle = p.hp / p.maxHp > 0.3 ? '#b8302a' : '#e04030'; g.fillRect(x + 12, y + 12, 160 * p.hp / p.maxHp, 14);
@@ -55,9 +55,11 @@ const Game = {
 
 function releaseMouse() { if (document.pointerLockElement) document.exitPointerLock(); }
 
+let dpr = 1;
 function resize() {
-  cw = canvas.width = window.innerWidth;
-  ch = canvas.height = window.innerHeight;
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  cw = window.innerWidth; ch = window.innerHeight;
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
   Dungeon.resize(cw / ch);
 }
 window.addEventListener('resize', resize);
@@ -85,6 +87,99 @@ canvas.addEventListener('mousedown', e => {
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('pointerlockchange', () => { input.locked = document.pointerLockElement === canvas; });
+
+// ---------- Touch (phones) ----------
+// Overworld: tap to walk. Dungeon: left thumb = move stick, right thumb drag = turn,
+// big button = swing, small button = use stairs (shown when facing them).
+const touch = { on: false, stick: null, look: null, taps: {} };
+Game.touch = touch;
+function touchButtons() {
+  const r = Math.min(64, ch * 0.15);
+  return {
+    attack: { x: cw - r - 28, y: ch - r - 40, r },
+    use: { x: cw - r * 2 - 70, y: ch - r * 0.7 - 30, r: r * 0.7 },
+  };
+}
+const inCircle = (t, b) => Math.hypot(t.clientX - b.x, t.clientY - b.y) < b.r * 1.15;
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault(); Sfx.unlock(); touch.on = true;
+  for (const t of e.changedTouches) {
+    if (Game.scene !== 'dungeon') { touch.taps[t.identifier] = { x: t.clientX, y: t.clientY }; input.mx = t.clientX; input.my = t.clientY; continue; }
+    const b = touchButtons();
+    if (inCircle(t, b.attack)) { input.pressed.Space = true; touch.attackHeld = t.identifier; continue; }
+    if (Dungeon.canUse() && inCircle(t, b.use)) { input.pressed.KeyE = true; continue; }
+    if (t.clientX < cw * 0.45 && !touch.stick) touch.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
+    else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX };
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (touch.stick && t.identifier === touch.stick.id) { touch.stick.x = t.clientX; touch.stick.y = t.clientY; }
+    else if (touch.look && t.identifier === touch.look.id) { input.mouseDX += (t.clientX - touch.look.x) * 2.6; touch.look.x = t.clientX; }
+    else if (touch.taps[t.identifier]) { input.mx = t.clientX; input.my = t.clientY; }
+  }
+}, { passive: false });
+function touchEnd(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (touch.stick && t.identifier === touch.stick.id) touch.stick = null;
+    if (touch.look && t.identifier === touch.look.id) touch.look = null;
+    if (touch.attackHeld === t.identifier) touch.attackHeld = null;
+    const tap = touch.taps[t.identifier];
+    if (tap) {
+      if (e.type === 'touchend' && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) < 20) input.clicks.push({ x: tap.x, y: tap.y });
+      delete touch.taps[t.identifier];
+    }
+  }
+}
+canvas.addEventListener('touchend', touchEnd, { passive: false });
+canvas.addEventListener('touchcancel', touchEnd, { passive: false });
+
+function readStick() {
+  input.stickX = 0; input.stickY = 0;
+  const s = touch.stick; if (!s) return;
+  const R = Math.min(70, ch * 0.16);
+  let dx = (s.x - s.ox) / R, dy = (s.y - s.oy) / R;
+  const l = Math.hypot(dx, dy);
+  if (l > 1) { s.ox = s.x - dx / l * R; s.oy = s.y - dy / l * R; dx /= l; dy /= l; }   // base follows the thumb
+  if (l < 0.15) { dx = 0; dy = 0; }
+  input.stickX = dx; input.stickY = dy;
+}
+function drawTouchControls() {
+  if (!touch.on || Game.scene !== 'dungeon' || Game.trans) return;
+  const R = Math.min(70, ch * 0.16);
+  ctx.save();
+  if (touch.stick) {
+    const s = touch.stick;
+    ctx.fillStyle = 'rgba(20,16,12,0.35)'; ctx.strokeStyle = 'rgba(232,207,138,0.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(s.ox, s.oy, R, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(232,207,138,0.55)'; ctx.beginPath(); ctx.arc(s.ox + input.stickX * R, s.oy + input.stickY * R, R * 0.42, 0, 7); ctx.fill();
+  } else {
+    ctx.fillStyle = 'rgba(232,207,138,0.35)'; ctx.font = '13px Georgia, serif'; ctx.textAlign = 'center';
+    ctx.fillText('thumb here to move', cw * 0.2, ch - 96);
+    ctx.fillText('drag here to turn', cw * 0.6, ch - 96);
+  }
+  const b = touchButtons();
+  const btn = (c, label, lit) => {
+    ctx.fillStyle = lit ? 'rgba(120,70,30,0.75)' : 'rgba(20,16,12,0.55)'; ctx.strokeStyle = '#c9a860'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f0dca0'; ctx.font = `bold ${Math.round(c.r * 0.34)}px Georgia, serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, c.x, c.y);
+  };
+  btn(b.attack, 'SWING', touch.attackHeld != null);
+  if (Dungeon.canUse()) btn(b.use, 'USE', false);
+  ctx.restore();
+}
+function drawRotateHint() {
+  if (!touch.on || ch <= cw) return false;
+  ctx.fillStyle = '#0c0a08'; ctx.fillRect(0, 0, cw, ch);
+  ctx.fillStyle = '#d8b25a'; ctx.textAlign = 'center'; ctx.font = 'bold 22px Georgia, serif';
+  ctx.fillText('Turn your phone sideways', cw / 2, ch / 2);
+  ctx.fillStyle = '#9a9080'; ctx.font = '15px Georgia, serif'; ctx.fillText('Delve plays in landscape', cw / 2, ch / 2 + 30);
+  ctx.textAlign = 'left';
+  return true;
+}
 
 // ---------- Transitions & level cards ----------
 const OUT = 0.35, IN = 0.45;
@@ -127,9 +222,14 @@ function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
   const busy = !!Game.trans;
   input.attack = input.clicks.length > 0 || !!input.pressed.Space;
+  if (touch.attackHeld != null) input.attack = true;   // hold SWING to keep swinging
+  readStick();
   const inp = busy ? null : input;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (drawRotateHint()) { input.pressed = {}; input.clicks = []; input.mouseDX = 0; requestAnimationFrame(frame); return; }
   if (Game.scene === 'overworld') { Overworld.update(dt, inp, cw, ch); Overworld.render(ctx, cw, ch); }
   else { Dungeon.update(dt, inp); Dungeon.render(ctx, cw, ch); }
+  drawTouchControls();
   updateTrans(dt);
   drawTrans();
   input.pressed = {}; input.clicks = []; input.mouseDX = 0;

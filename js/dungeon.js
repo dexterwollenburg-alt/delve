@@ -224,14 +224,14 @@ const Dungeon = (() => {
     const k = input.keys;
     const turn = ((k.ArrowRight ? 1 : 0) - (k.ArrowLeft ? 1 : 0)) * 2.6 * dt + input.mouseDX * 0.0024;
     P.a += turn;
-    const f = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
-    const s = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0);
+    const f = clamp((k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) - (input.stickY || 0), -1, 1);
+    const s = clamp((k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + (input.stickX || 0), -1, 1);
     const dX = Math.cos(P.a), dY = Math.sin(P.a);
     let mx = dX * f - dY * s, my = dY * f + dX * s;
     const ml = Math.hypot(mx, my);
     P.moving = ml > 0;
     if (ml > 0) {
-      const sp = 3.0 * dt / ml;
+      const sp = 3.0 * dt * Math.min(1, ml) / ml;
       const nx = P.x + mx * sp, ny = P.y + my * sp;
       const blocked = (x, y) => enemies.some(e => e.state !== 'dead' && Math.hypot(e.x - x, e.y - y) < 0.5);
       if (!blocked(nx, P.y)) tryMove(P, nx, P.y, 0.22);
@@ -247,7 +247,7 @@ const Dungeon = (() => {
       if (sw.t >= SW_DUR) { sw.t = -1; sw.dir *= -1; if (sw.queued) { sw.queued = false; startSwing(); } }
     }
     // doors
-    if (input.pressed.KeyE && lookDist < 1.5) {
+    if (input.pressed.KeyE && canUse()) {
       if (lookType === EXIT) { Game.descend(level + 1); return; }
       if (lookType === ENTRANCE) { Game.surface(); return; }
     }
@@ -461,8 +461,9 @@ const Dungeon = (() => {
     }
 
     // door prompt
-    if (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE)) {
-      const t = lookType === EXIT ? `[E]  Descend to level ${level + 1}` : '[E]  Climb back to the surface';
+    if (canUse()) {
+      const key = Game.touch.on ? 'USE' : '[E]';
+      const t = lookType === EXIT ? `${key}  Descend to level ${level + 1}` : `${key}  Climb back to the surface`;
       ctx.font = 'bold 20px Georgia, serif'; ctx.textAlign = 'center';
       const w = ctx.measureText(t).width + 30;
       Game.drawPanel(ctx, cw / 2 - w / 2, ch * 0.62, w, 36);
@@ -479,7 +480,7 @@ const Dungeon = (() => {
 
     drawMinimap(ctx, cw);
     Game.drawStats(ctx, cw, ch);
-    if (!Game.input.locked) {
+    if (!Game.input.locked && !Game.touch.on) {
       ctx.font = '13px Georgia, serif'; ctx.fillStyle = 'rgba(230,220,200,0.7)'; ctx.textAlign = 'center';
       ctx.fillText('Click to capture the mouse for looking · WASD move · Arrows turn · Click/Space swing · E use', cw / 2, ch - 14);
       ctx.textAlign = 'left';
@@ -487,7 +488,7 @@ const Dungeon = (() => {
   }
 
   function drawMinimap(ctx, cw) {
-    const s = 4, w = MW * s, h = MH * s, x0 = cw - w - 16, y0 = 16;
+    const s = window.innerHeight < 500 ? 2.5 : 4, w = MW * s, h = MH * s, x0 = cw - w - 16, y0 = 16;
     ctx.fillStyle = 'rgba(10,8,6,0.75)'; ctx.fillRect(x0 - 6, y0 - 6, w + 12, h + 12);
     ctx.strokeStyle = '#6d5530'; ctx.strokeRect(x0 - 5.5, y0 - 5.5, w + 11, h + 11);
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
@@ -504,5 +505,7 @@ const Dungeon = (() => {
     ctx.closePath(); ctx.fill();
   }
 
-  return { resize, start, update, render, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
+  function canUse() { return lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE); }
+
+  return { resize, start, update, render, canUse, get level() { return level; }, _P: P, _enemies: () => enemies, _map: () => ({ map, MW, MH }) };
 })();

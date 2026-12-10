@@ -413,7 +413,7 @@ const Overworld = (() => {
     // HUD
     Game.drawPanel(ctx, 16, 16, 300, 54);
     ctx.fillStyle = '#e8cf8a'; ctx.font = 'bold 17px Georgia, serif'; ctx.fillText('Greenwatch Vale', 30, 39);
-    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText('Click to walk. Click the crypt to delve.', 30, 58);
+    ctx.fillStyle = '#b8b0a0'; ctx.font = '13px Georgia, serif'; ctx.fillText(Game.touch.on ? 'Tap to walk. Tap the crypt to delve.' : 'Click to walk. Click the crypt to delve.', 30, 58);
     Game.drawStats(ctx, cw, ch);
   }
 
