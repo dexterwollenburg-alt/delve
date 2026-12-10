@@ -499,15 +499,15 @@ const Dungeon = (() => {
   const ease = { io: t => t * t * (3 - 2 * t), in: t => t * t, out: t => 1 - (1 - t) * (1 - t), lin: t => t };
   // slash: the whole arm swings from the shoulder SS like a rigid lever, and the blade is locked to it at a fixed
   // wrist angle - it never turns in the hand. Keys give the arm direction; hand = SS + A * ARM_L.
-  const SS = [0.25, -0.32, 0.02], ARM_L = 0.75, WRIST = 0.12;
+  const SS = [0.3, -0.34, 0.3], ARM_L = 0.55, WRIST = 0.12;
   const lockedBlade = A => { const q = vn(vcross(CUT_N, A));
     return vn(A.map((x, k) => x * Math.cos(WRIST) + q[k] * Math.sin(WRIST))); };
   const ak = (u, a, e) => { const A = vn(a); return { u, p: SS.map((x, k) => x + A[k] * ARM_L), d: lockedBlade(A), e }; };
   const ATTACKS = {
     // forehand slash: arm and sword swing as ONE rigid piece about the shoulder (see slashKeys) -
     // the blade never turns in the hand; the whole arm carries it from upper right, across, to lower left
-    1: [{ u: 0, ...GUARD, e: 'io' }, ak(0.3, [0.5, 0.75, 0.45], 'in'), ak(0.4, [0.2, 0.45, 0.87], 'lin'),
-        ak(0.47, [-0.55, 0.22, 0.8], 'lin'), ak(0.55, [-0.88, -0.05, 0.47], 'out'), ak(0.66, [-0.92, -0.2, 0.35], 'io'),
+    1: [{ u: 0, ...GUARD, e: 'io' }, ak(0.3, [0.12, 0.92, 0.25], 'in'), ak(0.4, [-0.25, 0.75, 0.6], 'lin'),
+        ak(0.47, [-0.68, 0.32, 0.66], 'lin'), ak(0.55, [-0.95, -0.02, 0.3], 'out'), ak(0.66, [-0.92, -0.25, 0.25], 'io'),
         { u: 1, ...GUARD }],
     // thrust: fist drawn back low, point tipped up; drive it out and up at the foe with the wrist on top
     // (forearm lies behind the fist, see drawArms), hold, recover
