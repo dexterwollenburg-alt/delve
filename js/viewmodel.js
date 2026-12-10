@@ -116,6 +116,7 @@ const Viewmodel = (() => {
   function xform(v, T) {
     // scale, twist (about the blade), roll (z), pitch (x, +p tips +y toward +z), yaw (y), bank (screen tilt), then translate
     let [x, y, z] = [v[0] * T.s, v[1] * T.s, v[2] * T.s];
+    if (T.m) { const [X, Y, Z] = T.m; return [X[0] * x + Y[0] * y + Z[0] * z + T.x, X[1] * x + Y[1] * y + Z[1] * z + T.y, X[2] * x + Y[2] * y + Z[2] * z + T.z]; }   // frame given as basis vectors
     let c = Math.cos(T.twist || 0), s = Math.sin(T.twist || 0); [x, z] = [x * c + z * s, -x * s + z * c];
     c = Math.cos(T.roll); s = Math.sin(T.roll); [x, y] = [x * c + y * s, -x * s + y * c];
     c = Math.cos(T.pitch); s = Math.sin(T.pitch); [y, z] = [y * c - z * s, y * s + z * c];

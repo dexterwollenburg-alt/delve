@@ -486,38 +486,55 @@ const Dungeon = (() => {
   }
 
   // ---------- 3D sword + shield (see viewmodel.js) ----------
-  // Two alternating attacks. The chop is a full arc: the arm swings round a shoulder off to the right,
-  // so the blade comes in from off-screen top-right, cuts edge-first through the middle of the view at
-  // full reach, and carries on off the bottom-left. The thrust pulls back off-screen, then lunges the
-  // arm straight out at the crosshair. twist turns the edge into the cut; bank tilts the cut diagonally.
-  const EDGE = Math.PI / 2, SHOULDER = [0.34, -0.45, -0.1];
-  const IDLE = { x: 0.25, y: -0.3, z: 0.66, pitch: 0.4, yaw: -0.15, roll: -0.2, twist: 0.3, bank: 0 };
-  const ARC = { sh: [0.2, -0.02, 0.35], R: 0.42, bank: 0.5, yaw: -0.75, a0: 0.1, a1: 2.9, lead: 0.25 };
-  function arcPose(phi) {
-    // same rotation order as the viewmodel: pitch, then yaw, then bank
-    let x = 0, y = Math.cos(phi), z = Math.sin(phi);
-    let c = Math.cos(ARC.yaw), sn = Math.sin(ARC.yaw); [x, z] = [x * c + z * sn, -x * sn + z * c];
-    c = Math.cos(ARC.bank); sn = Math.sin(ARC.bank); [x, y] = [x * c + y * sn, -x * sn + y * c];
-    return { x: ARC.sh[0] + x * ARC.R, y: ARC.sh[1] + y * ARC.R, z: ARC.sh[2] + z * ARC.R, pitch: phi + ARC.lead, yaw: ARC.yaw, roll: 0, twist: EDGE, bank: ARC.bank };
+  // Attacks are keyframed like first-person melee games do it: the hand follows a smooth curve in front
+  // of the chest (Catmull-Rom through the keys), the blade direction is blended between keys, and the edge
+  // turns into whatever direction the blade is moving, so cuts always lead with the edge.
+  // Timing: slow wind-up, fast strike, short follow-through, unhurried return to guard.
+  // p = hand position, d = blade direction (camera space: x right, y up, z forward).
+  const vn = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const SHOULDER = [0.28, -0.62, 0.08], BLADE = 0.56;
+  const GUARD = { p: [0.24, -0.29, 0.64], d: vn([-0.15, 1, 0.42]) };
+  const ease = { io: t => t * t * (3 - 2 * t), in: t => t * t, out: t => 1 - (1 - t) * (1 - t), lin: t => t };
+  const ATTACKS = {
+    // forehand slash: cocked over the right shoulder, cut across the middle at full reach, carry through low left
+    1: [{ u: 0, ...GUARD, e: 'io' },
+        { u: 0.33, p: [0.3, -0.06, 0.5], d: vn([0.45, 0.75, -0.45]), e: 'in' },
+        { u: 0.43, p: [0.1, -0.16, 0.74], d: vn([-0.7, -0.02, 0.7]), e: 'lin' },
+        { u: 0.53, p: [-0.16, -0.36, 0.6], d: vn([-0.7, -0.65, 0.25]), e: 'out' },
+        { u: 0.66, p: [-0.2, -0.42, 0.55], d: vn([-0.55, -0.8, 0.1]), e: 'io' },
+        { u: 1, ...GUARD }],
+    // thrust: draw back low and right, drive the point out at the crosshair, hold, recover
+    [-1]: [{ u: 0, ...GUARD, e: 'io' },
+        { u: 0.3, p: [0.3, -0.34, 0.42], d: vn([-0.35, 0.2, 1]), e: 'out' },
+        { u: 0.42, p: [0.14, -0.22, 0.86], d: vn([-0.38, 0.02, 1]), e: 'lin' },
+        { u: 0.58, p: [0.15, -0.23, 0.83], d: vn([-0.38, 0.02, 1]), e: 'io' },
+        { u: 1, ...GUARD }],
+  };
+  const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3); };
+  function sample(K, u) {
+    let i = 0; while (i < K.length - 2 && u > K[i + 1].u) i++;
+    const t = ease[K[i].e || 'io'](clamp((u - K[i].u) / (K[i + 1].u - K[i].u), 0, 1));
+    const A = K[Math.max(0, i - 1)], B = K[i], C = K[i + 1], D = K[Math.min(K.length - 1, i + 2)];
+    const p = [0, 1, 2].map(k => cr(A.p[k], B.p[k], C.p[k], D.p[k], t));
+    const d = vn([0, 1, 2].map(k => cr(A.d[k], B.d[k], C.d[k], D.d[k], t)));
+    return { p, d };
   }
-  const ARC_START = arcPose(ARC.a0), ARC_END = arcPose(ARC.a1);
-  const PULL = { x: 0.36, y: -0.42, z: 0.2, pitch: 1.5, yaw: -0.4, roll: 0, twist: 0, bank: 0 };
-  const LUNGE = { x: 0.13, y: -0.17, z: 0.92, pitch: 1.6, yaw: -0.45, roll: 0, twist: 0, bank: 0 };
-  const mix = (a, b, t) => { const o = {}; for (const k in a) o[k] = lerp(a[k], b[k], t); return o; };
-  const easeOut = t => 1 - (1 - t) ** 3;
-  function swordPose() {
-    if (sw.t < 0) return IDLE;
-    const u = clamp(sw.t / SW_DUR, 0, 1), seg = (a, b) => clamp((u - a) / (b - a), 0, 1);
-    if (sw.dir === 1) {
-      if (u < 0.28) return mix(IDLE, ARC_START, smooth(seg(0, 0.28)));                       // wind up, out of view
-      if (u < 0.56) return arcPose(lerp(ARC.a0, ARC.a1, smooth(seg(0.28, 0.56))));            // the cut
-      if (u < 0.66) return ARC_END;                                                          // carried through
-      return mix(ARC_END, IDLE, smooth(seg(0.66, 1)));                                       // back on guard
+  function swordFrame() {
+    const K = sw.t >= 0 ? ATTACKS[sw.dir] : null, u = K ? clamp(sw.t / SW_DUR, 0, 1) : 0;
+    const P0 = K ? sample(K, u) : GUARD;
+    // edge: at rest the flat faces you; while moving, the edge turns into the motion
+    let e = [1, 0, 0.25];
+    if (K) {
+      const a = sample(K, Math.max(0, u - 0.01)), b = sample(K, Math.min(1, u + 0.01));
+      let v = [0, 1, 2].map(k => (b.p[k] + b.d[k] * BLADE) - (a.p[k] + a.d[k] * BLADE));
+      v = v.map((x, k) => x - P0.d[k] * vdot(v, P0.d));
+      const sp = Math.hypot(v[0], v[1], v[2]) / 0.02, w = clamp((sp - 1) / 4, 0, 1);
+      if (w > 0) { v = vn(v); if (vdot(v, e) < 0) v = v.map(x => -x); e = e.map((x, k) => x * (1 - w) + v[k] * w); }
     }
-    if (u < 0.3) return mix(IDLE, PULL, smooth(seg(0, 0.3)));
-    if (u < 0.44) return mix(PULL, LUNGE, easeOut(seg(0.3, 0.44)));
-    if (u < 0.6) return LUNGE;
-    return mix(LUNGE, IDLE, smooth(seg(0.6, 1)));
+    const d = P0.d, X = vn(e.map((x, k) => x - d[k] * vdot(e, d))), Z = vcross(X, d);
+    return { p: P0.p, m: [X, d, Z] };
   }
   // equip: 1 = sword, 2 = shield. vis slides each one up into view / down out of it.
   const eq = { sword: 1, shield: 1, nag: 0 };
@@ -531,12 +548,12 @@ const Dungeon = (() => {
   }
   function drawArms(g, flick) {
     const walk = P.moving ? Math.sin(P.bob) : 0, bobX = walk * 0.018, bobY = -Math.abs(walk) * 0.025;
-    const s = swordPose(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
+    const fr = swordFrame(), u = sw.t >= 0 ? sw.t / SW_DUR : 0;
     const brace = sw.t >= 0 ? Math.sin(Math.PI * clamp(u * 1.4, 0, 1)) : 0;    // shield tucks in while you strike
     const hs = 1 - eq.sword, hd = 1 - eq.shield, list = [];
     // the back of the shield faces you (planks, straps, grip); its painted face points out at the foe
     if (eq.shield > 0.01) list.push(['shield', { x: -0.41 - brace * 0.04 - hd * 0.1 + bobX * 0.7, y: -0.39 - brace * 0.06 - hd * 0.45 + bobY, z: 0.72, pitch: 0.15 + hd * 0.4, yaw: Math.PI - 0.45 + brace * 0.12, roll: 0.12, s: 0.72 }]);
-    if (eq.sword > 0.01) list.push(['sword', { ...s, s: 0.62, x: s.x + bobX, y: s.y + bobY - hs * 0.5, pitch: s.pitch + hs * 0.5, shoulder: [SHOULDER[0] + bobX, SHOULDER[1] + bobY - hs * 0.3, SHOULDER[2]] }]);
+    if (eq.sword > 0.01) list.push(['sword', { m: fr.m, s: 0.62, x: fr.p[0] + bobX, y: fr.p[1] + bobY - hs * 0.5, z: fr.p[2], shoulder: [SHOULDER[0] + bobX, SHOULDER[1] + bobY - hs * 0.5, SHOULDER[2]] }]);
     const tint = mode === 'town' ? [1, 1, 1] : [1.08 * flick, 0.9 * flick, 0.72 * flick];
     if (list.length) Viewmodel.draw(g, W, H, list, tint);
   }
