@@ -911,20 +911,39 @@ const Models = (() => {
     }
   }
   function barrel(st, M) {
-    const K = RC.prop, R = rnd(st), open = R(1) < 0.25;
+    const K = RC.prop, R = rnd(st), loot = st.open != null, o = loot ? st.open : 0, open = loot ? o > 0 : R(1) < 0.25;
     M.tube([0, 0.07, 0.19, 0.31, 0.38].map(z => [0, 0, z]), [0.125, 0.148, 0.162, 0.148, 0.125], 8, K.stave, { rep: 2, cap0: K.lid, cap1: open ? false : K.lid, rot: R(2) });
     if (open) M.tube([[0, 0, 0.33], [0, 0, 0.332]], [0.12, 0.12], 8, SW.dark, { cap1: true });
+    if (loot && o > 0) {   // the lid pops up, flips and drops beside the barrel
+      const k = ease(o), up = sin(PI * min(1, o * 1.4)) * 0.16, tilt = k * 1.45, c = [k * 0.2, 0, 0.385 * (1 - k) + 0.13 * k + up], n = [sin(tilt), 0, cos(tilt)];
+      M.tube([sub(c, mul(n, 0.012)), add(c, mul(n, 0.012))], [0.122, 0.122], 8, K.stave, { cap0: K.lid, cap1: K.lid });
+    }
     hoop(M, [0, 0, 0.065], 0.152, SW.iron); hoop(M, [0, 0, 0.315], 0.153, SW.iron); hoop(M, [0, 0, 0.19], 0.166, SW.rust);
     return { head: [0, 0, 0.38], hr: 0.1, fr: 0.18 };
   }
   function crate(st, M) {
     const K = RC.prop, R = rnd(st), s = 0.13 + R(1) * 0.04;
+    if (st.open != null) {   // a lid that is pried up, slides off one side and lands leaning on it
+      const o = st.open, k = ease(o), t = s * 1.84;
+      M.box([0, 0, t / 2], I3, [s, s, t / 2], K.board);
+      if (o > 0) M.box([0, 0, t + 0.002], I3, [s * 0.9, s * 0.9, 0.002], SW.dark);
+      const a = k * 1.35, lift = sin(PI * min(1, o * 1.3)) * 0.07, c = [k * (s + 0.05), 0, (t + 0.014) * (1 - k) + s * 0.95 * k + lift];
+      M.box(c, [[cos(a), 0, -sin(a)], [0, 1, 0], [sin(a), 0, cos(a)]], [s * 1.02, s * 1.02, 0.014], K.board);
+      return { head: [0, 0, 0.3], hr: 0.1, fr: s * 1.4 };
+    }
     M.box([0, 0, s], rotZ((R(2) - 0.5) * 0.3), [s, s, s], K.board);
     if (R(3) < 0.4) { const s2 = s * 0.72; M.box([(R(4) - 0.5) * 0.05, (R(5) - 0.5) * 0.05, 2 * s + s2], rotZ(R(6) * 1.2 - 0.6), [s2, s2, s2], K.board); }
     return { head: [0, 0, 0.3], hr: 0.1, fr: s * 1.4 };
   }
   function sack(st, M) {
     const K = RC.prop, R = rnd(st);
+    if (st.open != null) {   // the tie comes off, the mouth falls open and the sack slumps
+      const k = ease(st.open), j = i => (R(10 + i) - 0.5) * 0.03, zs = [0, 0.05, 0.13, 0.21, 0.255, 0.28].map(z => z * (1 - k * 0.22));
+      M.tube(zs.map((z, i) => [j(i), j(i + 3), z]), [[0.1, 0.09], [0.135 + k * 0.01, 0.125 + k * 0.01], [0.14 + k * 0.02, 0.13 + k * 0.02], [0.11 + k * 0.02, 0.1 + k * 0.02], [0.045 + k * 0.05, 0.04 + k * 0.05], [0.03 + k * 0.075, 0.03 + k * 0.07]], 6, K.cloth, { cap0: true, rot: R(4) });
+      if (k > 0) M.tube([[j(5), j(8), zs[4] + 0.005], [j(5), j(8), zs[4] + 0.007]], [0.04 + k * 0.04, 0.04 + k * 0.04], 6, SW.dark, { cap1: true });
+      if (k < 1) M.cone([0, 0, zs[5] - 0.01], [j(7), j(8), zs[5] + 0.06 * (1 - k)], 0.035, K.cloth, 5);
+      return { head: [0, 0, 0.3], hr: 0.1, fr: 0.16 };
+    }
     for (let n = 0; n < (R(1) < 0.4 ? 2 : 1); n++) {
       const o = n ? [0.1 + R(2) * 0.08, -0.08, 0] : [0, 0, 0], s = n ? 0.8 : 1, j = k => (R(10 + k + n * 9) - 0.5) * 0.03;
       M.tube([0, 0.05, 0.13, 0.21, 0.255, 0.28].map((z, i) => add(o, [j(i), j(i + 3), z * s])), [[0.1, 0.09], [0.135, 0.125], [0.14, 0.13], [0.11, 0.1], [0.045, 0.04], [0.03, 0.03]].map(r => [r[0] * s, r[1] * s]), 6, K.cloth, { cap0: true, rot: R(4) });
@@ -934,18 +953,28 @@ const Models = (() => {
   }
   function urn(st, M) {
     const K = RC.prop, R = rnd(st);
-    for (let n = 0; n < (R(1) < 0.35 ? 2 : 1); n++) {
-      const o = n ? [0.13, 0.05 - R(2) * 0.1, 0] : [0, 0, 0], s = n ? 0.7 : 0.9 + R(3) * 0.25;
+    const loot = st.open != null;
+    if (loot) {   // a stoppered urn: the stopper is twisted out and set down on the floor
+      const k = ease(st.open), s = 1.05, top = 0.275 * s, c = [k * 0.17, k * 0.04, top * (1 - k) + 0.02 * k + sin(PI * k) * 0.1];
+      M.tube([c, add(c, [0, 0, 0.035])], [0.05, 0.035], 6, K.clay, { cap0: true, cap1: K.clay, rot: k * 3 });
+    }
+    for (let n = 0; n < (!loot && R(1) < 0.35 ? 2 : 1); n++) {
+      const o = n ? [0.13, 0.05 - R(2) * 0.1, 0] : [0, 0, 0], s = n ? 0.7 : loot ? 1.05 : 0.9 + R(3) * 0.25;
       M.tube([0, 0.02, 0.08, 0.16, 0.22, 0.25, 0.275].map(z => add(o, [0, 0, z * s])), [0.06, 0.082, 0.112, 0.1, 0.058, 0.05, 0.068].map(r => r * s), 8, K.clay, { cap0: true, rot: R(4 + n) });
       M.tube([add(o, [0, 0, 0.255 * s]), add(o, [0, 0, 0.256 * s])], [0.052 * s, 0.052 * s], 8, SW.dark, { cap1: true });
     }
     return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13 };
   }
   function sarcophagus(st, M) {
-    const K = RC.prop, R = rnd(st), slid = R(1) < 0.3;
+    const K = RC.prop, R = rnd(st), slid = st.open == null && R(1) < 0.3;
     M.box([0, 0, 0.02], I3, [0.2, 0.41, 0.02], K.stone);
     M.box([0, 0, 0.14], I3, [0.17, 0.38, 0.1], K.side);
-    if (slid) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); M.box([0.07, 0.06, 0.27], rotZ(0.18), [0.19, 0.4, 0.03], K.carved); }
+    if (st.open != null) {   // the heavy lid grinds aside
+      const k = ease(st.open);
+      if (k > 0) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); skullAt(M, [0, 0.22, 0.2], PI / 2, 0.9); }
+      M.box([k * 0.15, k * 0.1, 0.27 - k * 0.02], rotZ(k * 0.3), [0.19, 0.4, 0.03], K.carved);
+    }
+    else if (slid) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); M.box([0.07, 0.06, 0.27], rotZ(0.18), [0.19, 0.4, 0.03], K.carved); }
     else M.box([0, 0, 0.27], I3, [0.19, 0.4, 0.03], K.carved);
     return { head: [0, 0, 0.3], hr: 0.1, fr: 0.3 };
   }
@@ -1042,7 +1071,19 @@ const Models = (() => {
     M.tri(A, B, C, [0.01, 0.01, 0.99, 0.01, 0.01, 0.99], K.web, DS | TR);
     return { head: [0, 0, top], hr: 0.05, fr: 0 };
   }
-  const PROPS = { barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
+  // a banded treasure chest; its lid swings up on the back hinge (front is +y)
+  function chest(st, M) {
+    const K = RC.prop, o = st.open || 0, a = ease(o) * 1.95 + sin(PI * min(1, o * 1.2)) * 0.08, w = 0.18, d = 0.12, h = 0.16;
+    M.box([0, 0, h / 2], I3, [w, d, h / 2], K.board);
+    for (const x of [-w * 0.62, w * 0.62]) { M.box([x, 0, h / 2], I3, [0.016, d + 0.004, h / 2 + 0.003], SW.iron); }
+    if (o > 0) { M.box([0, 0, h - 0.004], I3, [w - 0.012, d - 0.012, 0.002], SW.dark); for (let i = 0; i < 7; i++) M.gem([(i % 4 - 1.5) * 0.06, ((i * 3) % 4 - 1.5) * 0.04, h - 0.01], 0.022, SW.gold); }
+    const hy = -d, ca = cos(a), sa = sin(a), L = (y, z) => [0, hy + y * ca - z * sa, h + y * sa + z * ca], ax = [[1, 0, 0], [0, ca, sa], [0, -sa, ca]];
+    M.box(L(d, 0.04), ax, [w + 0.006, d + 0.006, 0.04], K.board);
+    for (const x of [-w * 0.62, w * 0.62]) M.box(add(L(d, 0.04), [x, 0, 0]), ax, [0.016, d + 0.01, 0.043], SW.iron);
+    M.box(L(2 * d + 0.008, 0.0), ax, [0.025, 0.006, 0.03], SW.gold);   // the hasp
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.22 };
+  }
+  const PROPS = { chest, barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
   function woodGrain(x, y, w, s, dark, light) { const g = fb(x * 3, y * 0.4, 0, 6, s), r = abs(sin((x + g * 6) * 1.7)); return mixC(dark, light, clamp(g * 0.9 + r * 0.25, 0, 1)); }
   function stoneTone(x, y, w, s) {
     const n = fb(x, y, w, 8, s), m = fb(x, y, w, 2, s + 3);

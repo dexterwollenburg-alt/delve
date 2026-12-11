@@ -1,7 +1,7 @@
 'use strict';
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
-const input = { keys: {}, pressed: {}, clicks: [], mx: 0, my: 0, mouseDX: 0, locked: false, attack: false, stickX: 0, stickY: 0 };
+const input = { keys: {}, pressed: {}, clicks: [], mx: 0, my: 0, mouseDX: 0, mouseDY: 0, locked: false, attack: false, stickX: 0, stickY: 0 };
 let cw = 0, ch = 0;
 
 const Game = {
@@ -150,13 +150,13 @@ resize();
 window.addEventListener('keydown', e => {
   if (!input.keys[e.code]) input.pressed[e.code] = true;
   input.keys[e.code] = true;
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', e => { input.keys[e.code] = false; });
 window.addEventListener('blur', () => { input.keys = {}; });
 canvas.addEventListener('mousemove', e => {
   input.mx = e.offsetX; input.my = e.offsetY;
-  if (input.locked) input.mouseDX += e.movementX;
+  if (input.locked) { input.mouseDX += e.movementX; input.mouseDY += e.movementY; }
 });
 canvas.addEventListener('mousedown', e => {
   Sfx.unlock();
@@ -196,14 +196,14 @@ canvas.addEventListener('touchstart', e => {
     if (b.bow && inCircle(t, b.bow)) { input.pressed.Digit3 = true; continue; }
     if (Dungeon.canUse() && inCircle(t, b.use)) { input.pressed.KeyE = true; continue; }
     if (t.clientX < cw * 0.45 && !touch.stick) touch.stick = { id: t.identifier, ox: t.clientX, oy: t.clientY, x: t.clientX, y: t.clientY };
-    else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX };
+    else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
   }
 }, { passive: false });
 canvas.addEventListener('touchmove', e => {
   e.preventDefault();
   for (const t of e.changedTouches) {
     if (touch.stick && t.identifier === touch.stick.id) { touch.stick.x = t.clientX; touch.stick.y = t.clientY; }
-    else if (touch.look && t.identifier === touch.look.id) { input.mouseDX += (t.clientX - touch.look.x) * 2.6; touch.look.x = t.clientX; }
+    else if (touch.look && t.identifier === touch.look.id) { input.mouseDX += (t.clientX - touch.look.x) * 2.6; input.mouseDY += (t.clientY - touch.look.y) * 2.2; touch.look.x = t.clientX; touch.look.y = t.clientY; }
     else if (touch.taps[t.identifier]) { input.mx = t.clientX; input.my = t.clientY; }
   }
 }, { passive: false });
@@ -375,14 +375,14 @@ function frame(now) {
   const frozen = Game.paused || Game.dialog;
   const inp = busy || frozen ? null : input;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (drawRotateHint()) { input.pressed = {}; input.clicks = []; input.mouseDX = 0; requestAnimationFrame(frame); return; }
+  if (drawRotateHint()) { input.pressed = {}; input.clicks = []; input.mouseDX = 0; input.mouseDY = 0; requestAnimationFrame(frame); return; }
   if (Game.scene === 'overworld') { if (!Game.paused) Overworld.update(dt, inp, cw, ch); Overworld.render(ctx, cw, ch); }
   else { if (!frozen) Dungeon.update(dt, inp); else if (Game.dialog) Dungeon.tick(dt); Dungeon.render(ctx, cw, ch); }
   if (Game.toastMsg && !frozen) { Game.toastMsg.t += dt; if (Game.toastMsg.t > 3.2) Game.toastMsg = null; }
   if (firstPerson() && !Game.trans) Game.drawToast(ctx, cw, ch);
   if (!Game.paused) { drawTouchControls(); updateTrans(dt); }
   drawTrans();
-  input.pressed = {}; input.clicks = []; input.mouseDX = 0;
+  input.pressed = {}; input.clicks = []; input.mouseDX = 0; input.mouseDY = 0;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

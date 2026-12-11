@@ -37,6 +37,7 @@ const Sfx = (() => {
     coin: () => { tone(988, 0.08, 0.08); setTimeout(() => tone(1318, 0.12, 0.08), 70); },
     potion: () => tone(440, 0.3, 0.1, 'sine', 880),
     step: () => noise(0.05, 200, 1, 0.08),
+    creak: () => { noise(0.3, 260, 3, 0.16, 120); tone(150, 0.28, 0.04, 'sawtooth', 95); },
   };
 })();
 Sfx.muted = localStorage.getItem('delve.muted') === '1';
