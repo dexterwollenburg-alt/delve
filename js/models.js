@@ -39,7 +39,7 @@ const Models = (() => {
   }
 
   // ---------------- painted textures ----------------
-  const TW = 128, TH = 144;   // each monster's atlas; the strip at y 128 holds the shared swatches below
+  const TW = 128, TH = 240;   // each monster's atlas; the strip at y 128 holds the shared swatches below
   const hash = (x, y, s) => {
     let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul((s | 0) + 1013, 2246822519);
     h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -891,7 +891,10 @@ const Models = (() => {
   // They share one painted atlas. Props are in world units (s = 1); the floor tile is 1 across.
   RC.prop = { stave: [0, 0, 32, 32], board: [32, 0, 32, 32], lid: [64, 0, 16, 16], wax: [64, 16, 8, 16], flame: [72, 16, 8, 16], clay: [80, 0, 32, 32], bone: [112, 0, 16, 16], puff: [112, 16, 16, 16],
     stone: [0, 32, 32, 32], carved: [32, 32, 32, 32], side: [64, 32, 32, 16], crystal: [96, 32, 32, 32], mgill: [64, 48, 16, 16], kelp: [80, 48, 16, 32],
-    mcap: [0, 64, 32, 32], mstem: [32, 64, 16, 32], fire: [48, 64, 16, 32], cloth: [64, 64, 16, 32], ember: [0, 96, 32, 32], web: [32, 96, 32, 32], skull: [80, 88, 48, 40] };
+    mcap: [0, 64, 32, 32], mstem: [32, 64, 16, 32], fire: [48, 64, 16, 32], cloth: [64, 64, 16, 32], ember: [0, 96, 32, 32], web: [32, 96, 32, 32], skull: [80, 88, 48, 40],
+    // room furniture (below the swatch strip)
+    plank: [0, 144, 32, 32], books: [32, 144, 32, 32], page: [64, 144, 16, 16], straw: [80, 144, 16, 16], wool: [96, 144, 32, 16],
+    leather: [64, 160, 16, 16], linen: [80, 160, 16, 16], banner: [96, 160, 32, 48], darkwood: [0, 176, 32, 32], tome: [32, 176, 32, 32], glass: [64, 176, 16, 16], hay: [80, 176, 16, 32], masonry: [0, 208, 32, 32], steel: [32, 208, 32, 32], plate: [64, 208, 32, 32] };
   const rnd = st => { const s = (st.seed * 1e6) | 0; return k => hash(s, k, 41); };
   const hoop = (M, c, r, rc) => { const p = []; for (let i = 0; i <= 8; i++) { const a = i / 8 * PI * 2; p.push(add(c, [cos(a) * r, sin(a) * r, 0])); } M.tube(p, p.map(() => [0.007, 0.012]), 4, rc); };
   const rotZ = a => [[cos(a), sin(a), 0], [-sin(a), cos(a), 0], [0, 0, 1]];
@@ -1073,17 +1076,357 @@ const Models = (() => {
     return { head: [0, 0, top], hr: 0.05, fr: 0 };
   }
   // a banded treasure chest; its lid swings up on the back hinge (front is +y)
-  function chest(st, M) {
-    const K = RC.prop, o = st.open || 0, a = ease(o) * 1.95 + sin(PI * min(1, o * 1.2)) * 0.08, w = 0.18, d = 0.12, h = 0.16;
+  function chest(st, M, plain) {
+    const K = RC.prop, o = st.open || 0, a = ease(o) * 1.95 + sin(PI * min(1, o * 1.2)) * 0.08, w = plain ? 0.15 : 0.18, d = plain ? 0.095 : 0.12, h = plain ? 0.11 : 0.16;
     M.box([0, 0, h / 2], I3, [w, d, h / 2], K.board);
     for (const x of [-w * 0.62, w * 0.62]) { M.box([x, 0, h / 2], I3, [0.016, d + 0.004, h / 2 + 0.003], SW.iron); }
-    if (o > 0) { M.box([0, 0, h - 0.004], I3, [w - 0.012, d - 0.012, 0.002], SW.dark); for (let i = 0; i < 7; i++) M.gem([(i % 4 - 1.5) * 0.06, ((i * 3) % 4 - 1.5) * 0.04, h - 0.01], 0.022, SW.gold); }
+    if (o > 0 && plain) { M.box([0, 0, h - 0.004], I3, [w - 0.012, d - 0.012, 0.002], SW.dark); M.box([-0.04, 0.01, h - 0.002], rotZ(0.3), [0.06, 0.04, 0.004], K.linen); }
+    else if (o > 0) { M.box([0, 0, h - 0.004], I3, [w - 0.012, d - 0.012, 0.002], SW.dark); for (let i = 0; i < 7; i++) M.gem([(i % 4 - 1.5) * 0.06, ((i * 3) % 4 - 1.5) * 0.04, h - 0.01], 0.022, SW.gold); }
     const hy = -d, ca = cos(a), sa = sin(a), L = (y, z) => [0, hy + y * ca - z * sa, h + y * sa + z * ca], ax = [[1, 0, 0], [0, ca, sa], [0, -sa, ca]];
     M.box(L(d, 0.04), ax, [w + 0.006, d + 0.006, 0.04], K.board);
     for (const x of [-w * 0.62, w * 0.62]) M.box(add(L(d, 0.04), [x, 0, 0]), ax, [0.016, d + 0.01, 0.043], SW.iron);
-    M.box(L(2 * d + 0.008, 0.0), ax, [0.025, 0.006, 0.03], SW.gold);   // the hasp
+    M.box(L(2 * d + 0.008, 0.0), ax, [0.025, 0.006, 0.03], plain ? SW.iron : SW.gold);   // the hasp
     return { head: [0, 0, 0.3], hr: 0.1, fr: 0.22, top: h, box: [w, d] };
   }
+
+  // ---------------- room furniture ----------------
+  // Tables, benches and pews, beds and bunks, weapon racks, armour stands, shelves of books, jars, bottles or skulls,
+  // altars, hearths, cauldrons, anvils, wall chains, banners, coin heaps, arrow barrels, footlockers and straw.
+  // Built at the people-scale of the monsters (a skeleton stands 0.68): a table top is 0.29 off the floor.
+  // Wall pieces have their back on -y, against the wall; +y faces the room.
+  const rotY = a => [[cos(a), 0, -sin(a)], [0, 1, 0], [sin(a), 0, cos(a)]];
+  const rotX = a => [[1, 0, 0], [0, cos(a), sin(a)], [0, -sin(a), cos(a)]];
+  function candleAt(M, c, h, holder) {
+    const K = RC.prop;
+    if (holder) { M.tube([c, add(c, [0, 0, 0.006])], [0.022, 0.02], 6, SW.iron, { cap1: true }); c = add(c, [0, 0, 0.006]); }
+    M.tube([c, add(c, [0, 0, h * 0.6]), add(c, [0, 0, h])], [0.011, 0.01, 0.0095], 5, K.wax, { cap1: K.wax });
+    M.tube([add(c, [0.008, 0, h * 0.4]), add(c, [0.011, 0, h * 0.75])], [0.003, 0.004], 3, K.wax);   // a run of wax
+    M.gem(add(c, [0, 0, h + 0.016]), 0.0085, K.flame);
+  }
+  function cup(M, c, rc) {
+    M.tube([c, add(c, [0, 0, 0.004]), add(c, [0, 0, 0.012]), add(c, [0, 0, 0.034])], [0.011, 0.007, 0.009, 0.015], 6, rc, { cap0: true });
+    M.tube([add(c, [0, 0, 0.03]), add(c, [0, 0, 0.0305])], [0.013, 0.013], 6, SW.dark, { cap1: true });
+  }
+  function flask(M, c, s, glow) {
+    const K = RC.prop;
+    M.tube([0, 0.012, 0.03, 0.046].map(z => add(c, [0, 0, z * s])), [0.014, 0.028, 0.024, 0.008].map(r => r * s), 7, glow, { cap0: true });
+    M.tube([add(c, [0, 0, 0.044 * s]), add(c, [0, 0, 0.072 * s])], [0.008 * s, 0.009 * s], 5, K.glass);
+    M.tube([add(c, [0, 0, 0.07 * s]), add(c, [0, 0, 0.082 * s])], [0.01 * s, 0.008 * s], 5, K.lid, { cap1: true });
+  }
+  function bookAt(M, c, a, open) {
+    const K = RC.prop, ax = rotZ(a);
+    if (!open) { M.box(add(c, [0, 0, 0.009]), ax, [0.045, 0.033, 0.009], K.tome); return; }
+    M.box(add(c, [0, 0, 0.003]), ax, [0.07, 0.04, 0.003], K.leather);
+    for (const sd of [-1, 1]) {   // two pages fanned up off the spine
+      const r = [cos(a), sin(a), 0], f = [-sin(a), cos(a), 0], o = add(c, [0, 0, 0.008]);
+      const P = (u, v, z) => add(add(add(o, mul(r, u * sd)), mul(f, v)), [0, 0, z]);
+      M.card(P(0.002, -0.036, 0.006), P(0.064, -0.036, 0.002), P(0.064, 0.036, 0.002), P(0.002, 0.036, 0.006), K.page);
+    }
+  }
+  // what is left lying on a table: a feast, a cook's board, an alchemist's glassware, a scholar's books, a guard's dice
+  function tableware(M, R, set, L, W, z) {
+    const K = RC.prop, n = max(3, Math.round(L * 10)), glows = [SW.red, SW.spore, SW.ice];
+    for (let i = 0; i < n; i++) {
+      const x = -L + 0.07 + (i + 0.25 + R(300 + i) * 0.5) / n * (2 * L - 0.14), y = (R(320 + i) - 0.5) * W * 1.1, k = R(340 + i), c = [x, y, z];
+      if (set === 'dine') {
+        if (k < 0.4) { M.tube([c, add(c, [0, 0, 0.004]), add(c, [0, 0, 0.007])], [0.028, 0.034, 0.038], 8, SW.iron, { cap0: true, cap1: true }); if (R(360 + i) < 0.6) M.tube([add(c, [-0.016, 0, 0.012]), add(c, [0, 0, 0.016]), add(c, [0.016, 0, 0.012])], [0.008, 0.014, 0.008], 5, K.puff, { cap0: true, cap1: true }); }
+        else if (k < 0.7) cup(M, c, R(380 + i) < 0.5 ? K.clay : SW.iron);
+        else if (k < 0.82) candleAt(M, c, 0.05 + R(400 + i) * 0.04, true);
+        else M.tube([add(c, [-0.045, 0, 0.016]), add(c, [0, 0, 0.026]), add(c, [0.045, 0, 0.016])], [0.014, 0.024, 0.014], 6, K.puff, { cap0: true, cap1: true });   // a loaf
+      } else if (set === 'kitchen') {
+        if (k < 0.3) { M.box(add(c, [0, 0, 0.006]), rotZ(R(420 + i)), [0.06, 0.04, 0.006], K.plank); M.box(add(c, [0.01, 0.005, 0.014]), rotZ(R(430 + i) * 3), [0.03, 0.012, 0.002], SW.iron); }   // board and cleaver
+        else if (k < 0.55) { M.tube([c, add(c, [0, 0, 0.03]), add(c, [0, 0, 0.045])], [0.03, 0.036, 0.034], 8, SW.iron, { cap0: true }); M.tube([add(c, [0, 0, 0.04]), add(c, [0, 0, 0.041])], [0.031, 0.031], 8, SW.rust, { cap1: true }); }   // a pot of stew
+        else if (k < 0.8) M.tube([add(c, [-0.04, 0, 0.016]), add(c, [0, 0, 0.026]), add(c, [0.04, 0, 0.016])], [0.014, 0.024, 0.014], 6, K.puff, { cap0: true, cap1: true });
+        else cup(M, c, K.clay);
+      } else if (set === 'alch') {
+        if (k < 0.5) flask(M, c, 0.9 + R(440 + i) * 0.5, glows[(R(450 + i) * 3) | 0]);
+        else if (k < 0.65) { M.tube([c, add(c, [0, 0, 0.02]), add(c, [0, 0, 0.03])], [0.022, 0.028, 0.026], 7, K.stone, { cap0: true }); M.tube([add(c, [0, 0, 0.02]), add(c, [0.02, 0.01, 0.06])], [0.006, 0.008], 4, K.stone, { cap1: true }); }   // mortar and pestle
+        else if (k < 0.8) bookAt(M, c, R(460 + i) * 0.6 - 0.3, true);
+        else if (k < 0.9) candleAt(M, c, 0.04 + R(470 + i) * 0.04);
+        else skullAt(M, c, PI / 2 + R(480 + i) - 0.5, 0.5);
+      } else if (set === 'study') {
+        if (k < 0.3) bookAt(M, c, R(460 + i) * 0.6 - 0.3, true);
+        else if (k < 0.55) for (let j = 0, m = 1 + (R(490 + i) * 3 | 0); j < m; j++) bookAt(M, add(c, [0, 0, j * 0.018]), R(500 + i * 3 + j) * 0.8, false);
+        else if (k < 0.7) M.tube([add(c, [-0.045, 0, 0.009]), add(c, [0.045, 0, 0.009])], [0.009, 0.009], 5, K.page, { cap0: K.lid, cap1: K.lid, side: [0, 0, 1] });   // a rolled scroll
+        else if (k < 0.85) candleAt(M, c, 0.05 + R(470 + i) * 0.05, true);
+        else { M.tube([c, add(c, [0, 0, 0.018])], [0.012, 0.01], 6, SW.dark, { cap0: true, cap1: true }); M.cone(add(c, [0, 0, 0.016]), add(c, [0.02, 0.01, 0.07]), 0.004, K.linen, 3); }   // ink and quill
+      } else {   // a guardroom: cups, dice and a few coins
+        if (k < 0.4) cup(M, c, R(380 + i) < 0.5 ? K.clay : SW.iron);
+        else if (k < 0.6) for (let j = 0; j < 2; j++) M.box(add(c, [j * 0.02, j * 0.01, 0.006]), rotZ(R(510 + i + j) * 3), [0.006, 0.006, 0.006], K.bone);
+        else if (k < 0.8) for (let j = 0; j < 4; j++) M.tube([add(c, [j * 0.008, (j % 2) * 0.01, j * 0.003]), add(c, [j * 0.008, (j % 2) * 0.01, j * 0.003 + 0.003])], [0.01, 0.01], 6, SW.gold, { cap1: true });
+        else candleAt(M, c, 0.05, true);
+      }
+    }
+  }
+  function table(st, M) {
+    const K = RC.prop, R = rnd(st), v = st.v || {}, L = v.len || 0.4, W = v.wide || 0.17, H = 0.29, wood = v.dark ? K.darkwood : K.plank;
+    M.box([0, 0, H - 0.014], I3, [L, W, 0.014], wood);
+    M.box([0, 0, H - 0.036], I3, [L - 0.03, W - 0.03, 0.008], wood);   // the apron under the top
+    for (const x of [-L + 0.045, L - 0.045]) for (const y of [-W + 0.04, W - 0.04]) M.tube([[x, y, 0], [x, y, 0.05], [x, y, 0.09], [x, y, H - 0.03]], [0.016, 0.012, 0.016, 0.014], 5, wood, { rot: 0.4 });
+    for (const x of [-L + 0.045, L - 0.045]) M.box([x, 0, 0.07], I3, [0.01, W - 0.04, 0.01], wood);
+    M.box([0, 0, 0.07], I3, [L - 0.045, 0.01, 0.01], wood);   // stretchers
+    if (v.cloth) M.box([0, 0, H + 0.001], I3, [L * 0.75, W + 0.012, 0.002], K.linen);
+    if (v.set) tableware(M, R, v.set, L, W, H + (v.cloth ? 0.003 : 0));
+    return { head: [0, 0, 0.4], hr: 0.1, fr: W + 0.08, top: H, box: [L, W] };
+  }
+  // a bench; with v.back a chapel pew whose back rest is on -y
+  function bench(st, M) {
+    const K = RC.prop, v = st.v || {}, L = v.len || 0.36, H = 0.15, wood = v.dark ? K.darkwood : K.plank;
+    M.box([0, 0, H - 0.011], I3, [L, 0.06, 0.011], wood);
+    for (const x of [-L + 0.05, L - 0.05]) { M.box([x, 0, (H - 0.022) / 2], I3, [0.012, 0.05, (H - 0.022) / 2], wood); M.box([x, 0, 0.012], I3, [0.016, 0.058, 0.012], wood); }
+    M.box([0, 0, 0.05], I3, [L - 0.05, 0.008, 0.009], wood);
+    if (v.back) {
+      for (const x of [-L + 0.02, L - 0.02]) M.box([x, -0.055, H + 0.08], I3, [0.012, 0.01, 0.1], wood);
+      M.box([0, -0.062, H + 0.13], rotX(-0.12), [L, 0.008, 0.045], wood);
+      M.box([0, -0.058, H + 0.06], I3, [L - 0.02, 0.006, 0.012], wood);
+    }
+    return { head: [0, 0, 0.2], hr: 0.05, fr: 0.1, top: H, box: [L, 0.06] };
+  }
+  // a cot or bunk: frame, straw tick, pillow and a blanket thrown over; the head is at -y
+  function bed(st, M) {
+    const K = RC.prop, R = rnd(st), v = st.v || {}, Lh = 0.36, Wh = 0.15, top = v.bunk ? 0.6 : 0.15;
+    for (const x of [-Wh, Wh]) for (const y of [-Lh, Lh]) M.box([x, y, top / 2], I3, [0.016, 0.016, top / 2], K.plank);
+    M.box([0, -Lh, 0.13], I3, [Wh, 0.01, 0.05], K.plank);   // headboard
+    const tier = (z, j) => {
+      for (const x of [-Wh, Wh]) M.box([x, 0, z + 0.03], I3, [0.012, Lh, 0.022], K.plank);
+      for (const y of [-Lh, Lh]) M.box([0, y, z + 0.03], I3, [Wh, 0.012, 0.022], K.plank);
+      M.box([0, 0.005, z + 0.06], I3, [Wh - 0.012, Lh - 0.018, 0.024], K.straw);
+      M.tube([[-Wh + 0.05, -Lh + 0.07, z + 0.095], [0, -Lh + 0.065, z + 0.1], [Wh - 0.05, -Lh + 0.07, z + 0.095]], [[0.025, 0.012], [0.042, 0.018], [0.025, 0.012]], 6, K.linen, { cap0: true, cap1: true, side: [0, 1, 0] });
+      if (R(40 + j) < 0.85) {   // a rumpled blanket over the lower part
+        const y0 = -Lh + 0.14 + R(41 + j) * 0.05, rows = [];
+        for (let a = 0; a <= 4; a++) { const k = a / 4, x = -Wh - 0.012 + k * (2 * Wh + 0.024), z0 = z + 0.087 + sin(k * PI) * 0.012 - (k === 0 || k === 1 ? 0.05 : 0); rows.push([[x, y0, z0 + sin(k * 9 + j) * 0.004], [x, Lh + 0.008, z0 - (k === 0 || k === 1 ? 0 : 0.002)]]); }
+        M.sheet(rows.map(r => r), K.wool);
+      }
+    };
+    tier(0.03, 0); if (v.bunk) { tier(0.4, 1); for (let i = 0; i < 3; i++) M.box([Wh + 0.006, Lh - 0.004, 0.12 + i * 0.1], I3, [0.006, 0.01, 0.008], K.plank); }
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.3, top: 0.15, box: [Wh, Lh] };
+  }
+  // a weapon rack against the wall: spears, swords hilt-up and a halberd or two
+  function rack(st, M) {
+    const K = RC.prop, R = rnd(st), W = 0.27, H = 0.52;
+    for (const x of [-W, W]) M.box([x, -0.06, H / 2], I3, [0.018, 0.02, H / 2], K.darkwood);
+    M.box([0, -0.02, 0.016], I3, [W + 0.025, 0.055, 0.016], K.darkwood);
+    M.box([0, -0.06, H - 0.04], I3, [W, 0.018, 0.016], K.darkwood);
+    M.box([0, -0.045, 0.24], I3, [W, 0.014, 0.012], K.darkwood);
+    for (const x of [-W, W]) for (const z of [0.24, H - 0.04]) M.box([x, -0.06, z], I3, [0.022, 0.024, 0.02], SW.iron);
+    for (let i = 0, n = 6 + (R(1) * 3 | 0); i < n; i++) {
+      if (R(10 + i) < 0.1) continue;
+      const x = -W + 0.05 + i / (n - 1) * (2 * W - 0.1), kind = R(20 + i), lean = (R(30 + i) - 0.5) * 0.05, f = [x, -0.02, 0.032];
+      if (kind < 0.35) {   // a spear
+        const tip = [x + lean, -0.072, 0.62];
+        M.tube([f, tip], [0.009, 0.008], 4, K.stave);
+        M.tube([tip, add(tip, [0, 0, 0.016])], [0.011, 0.011], 4, SW.iron);
+        M.tube([add(tip, [0, 0, 0.014]), add(tip, [lean * 0.1, 0, 0.05]), add(tip, [lean * 0.2, 0, 0.11])], [[0.012, 0.004], [0.02, 0.005], [0.001, 0.001]], 4, K.steel);
+      } else if (kind < 0.72) {   // a sword, hilt up
+        const g = R(40 + i) < 0.35;
+        M.tube([[x, -0.045, 0.03], [x, -0.045, 0.06], [x, -0.045, 0.34]], [[0.002, 0.002], [0.016, 0.004], [0.017, 0.004]], 4, K.steel);
+        M.box([x, -0.045, 0.345], I3, [0.045, 0.01, 0.008], g ? SW.gold : SW.iron);
+        M.tube([[x, -0.045, 0.352], [x, -0.045, 0.41]], [0.009, 0.009], 5, K.leather);
+        M.gem([x, -0.045, 0.422], 0.014, g ? SW.gold : SW.iron);
+      } else if (kind < 0.88) {   // a halberd
+        const top = [x + lean, -0.072, 0.62];
+        M.tube([f, top], [0.009, 0.008], 4, K.stave);
+        M.box(add(top, [0.035, 0, -0.075]), I3, [0.036, 0.004, 0.034], K.steel);
+        M.cone(add(top, [0, 0, -0.045]), add(top, [-0.045, 0, -0.07]), 0.01, K.steel, 3);
+        M.cone(top, add(top, [0, 0, 0.07]), 0.011, K.steel, 4);
+      } else {   // a war hammer
+        const top = [x + lean, -0.072, 0.5];
+        M.tube([f, top], [0.009, 0.008], 4, K.stave);
+        M.box(top, I3, [0.04, 0.018, 0.018], SW.iron);
+      }
+    }
+    return { head: [0, 0, 0.6], hr: 0.1, fr: 0.12 };
+  }
+  // a suit of plate on a wooden stand, sometimes a round shield propped at its foot
+  function armorstand(st, M) {
+    const K = RC.prop, R = rnd(st), rusty = R(1) < 0.3, met = rusty ? SW.rust : K.plate;
+    M.box([0, 0, 0.012], I3, [0.1, 0.02, 0.012], K.darkwood); M.box([0, 0, 0.012], I3, [0.02, 0.1, 0.012], K.darkwood);
+    M.tube([[0, 0, 0.02], [0, 0, 0.56]], [0.012, 0.011], 4, K.darkwood);
+    M.box([0, 0, 0.475], I3, [0.1, 0.012, 0.012], K.darkwood);
+    M.tube([[0, 0, 0.26], [0, 0, 0.3], [0, 0, 0.36], [0, 0, 0.42], [0, 0, 0.47], [0, 0, 0.49]], [[0.07, 0.05, 0, 0], [0.068, 0.05, 0, 0.004], [0.08, 0.062, 0, 0.012], [0.093, 0.068, 0, 0.012], [0.085, 0.056, 0, 0.004], [0.04, 0.03]], 8, rusty ? SW.rust : K.plate, { cap1: true, rot: PI / 2 });
+    M.tube([[0, 0, 0.29], [0, 0, 0.305]], [[0.074, 0.056, 0, 0.004], [0.074, 0.056, 0, 0.004]], 8, K.leather);   // belt
+    M.box([0, 0.06, 0.297], I3, [0.012, 0.004, 0.01], SW.gold);
+    for (let i = 0; i < 3; i++) M.tube([[0, 0, 0.255 - i * 0.04], [0, 0, 0.225 - i * 0.04]], [[0.075 - i * 0.004, 0.056], [0.072 - i * 0.004, 0.054]], 8, met, { cap1: i === 2 });   // tasset lames
+    for (const sx of [-1, 1]) { M.tube([[sx * 0.075, 0, 0.495], [sx * 0.105, 0, 0.475], [sx * 0.12, 0, 0.44]], [0.03, 0.036, 0.03], 6, met, { cap0: true, cap1: true }); }
+    M.tube([[0, 0, 0.5], [0, 0, 0.53], [0, 0, 0.57], [0, 0, 0.6], [0, 0, 0.615]], [0.03, 0.044, 0.047, 0.04, 0.012], 8, K.plate, { cap0: SW.dark, rot: PI / 2 });
+    M.tube([[0, 0, 0.615], [0, 0, 0.63]], [0.006, 0.004], 4, SW.gold);   // the crest spike
+    M.box([0, 0.046, 0.56], I3, [0.03, 0.004, 0.004], SW.dark);   // the eye slit
+    M.box([0, 0.047, 0.545], I3, [0.004, 0.004, 0.014], SW.iron);
+    if (R(2) < 0.5) {
+      const c = [0.13, 0.06, 0.1], n = nrm([0.2, 1, 0.25]);
+      M.tube([sub(c, mul(n, 0.006)), add(c, mul(n, 0.006))], [0.095, 0.095], 10, K.plank, { cap0: K.plank, cap1: K.plank, side: [1, -0.2, 0] });
+      M.tube([sub(c, mul(n, 0.0065)), add(c, mul(n, 0.0065))], [[0.1, 0.1], [0.1, 0.1]], 10, K.steel, {});
+      M.gem(add(c, mul(n, 0.012)), 0.024, K.steel);
+    }
+    return { head: [0, 0, 0.62], hr: 0.08, fr: 0.11 };
+  }
+  // shelves against the wall: books, jars and flasks, wine bottles or rows of skulls
+  function shelf(st, M) {
+    const K = RC.prop, R = rnd(st), v = st.v || {}, W = 0.3, D = 0.09, H = 0.8, fill = v.fill || 'books', wood = K.darkwood;
+    for (const x of [-W, W]) M.box([x, 0, H / 2], I3, [0.013, D, H / 2], wood);
+    M.box([0, -D + 0.005, H / 2], I3, [W, 0.005, H / 2], wood);
+    const zs = [0.035, 0.235, 0.435, 0.635];
+    for (const z of zs) M.box([0, 0, z - 0.009], I3, [W - 0.013, D, 0.009], wood);
+    M.box([0, 0, H + 0.01], I3, [W + 0.02, D + 0.012, 0.012], wood);
+    let i = 0; const r = () => R(100 + i++);
+    zs.forEach((z, j) => {
+      if (r() < 0.12) return;   // an empty shelf
+      let x = -W + 0.02 + r() * 0.04;
+      while (x < W - 0.05) {
+        const k = r();
+        if (fill === 'books') {
+          if (k < 0.75) { const w = min(W - 0.02 - x, 0.06 + r() * 0.16), h = 0.1 + r() * 0.07; M.box([x + w / 2, 0.006, z + h / 2], I3, [w / 2, D - 0.022, h / 2], K.books); x += w + 0.008; }
+          else if (k < 0.88) { const h = 0.12 + r() * 0.04, a = 0.35 + r() * 0.3; M.box([x + sin(a) * h / 2 + 0.01, 0.006, z + cos(a) * h / 2], rotY(a), [0.012, D - 0.03, h / 2], K.tome); x += sin(a) * h + 0.03; }
+          else { for (let n = 0; n < 2 + (r() * 3 | 0); n++) M.box([x + 0.055, 0.01, z + 0.009 + n * 0.018], rotZ((r() - 0.5) * 0.4), [0.05, 0.035, 0.009], K.tome); x += 0.12; }
+        } else if (fill === 'jars') {
+          if (k < 0.6) { const s = 0.7 + r() * 0.5; M.tube([0, 0.02, 0.06, 0.08, 0.09].map(q => [x + 0.035, 0.01, z + q * s]), [0.022, 0.032, 0.03, 0.02, 0.024].map(q => q * s), 7, K.clay, { cap0: true, cap1: r() < 0.5 ? K.linen : K.lid }); x += 0.075 * s; }
+          else if (k < 0.85) { flask(M, [x + 0.03, 0.01, z], 1 + r() * 0.4, [SW.red, SW.spore, SW.ice][(r() * 3) | 0]); x += 0.07; }
+          else { M.tube([[x + 0.03, 0.01, z], [x + 0.03, 0.01, z + 0.05], [x + 0.03, 0.01, z + 0.055]], [0.032, 0.03, 0.026], 7, K.stave, { cap0: true, cap1: K.lid }); x += 0.075; }
+        } else if (fill === 'bottles') {
+          if (k < 0.85) { const c = [x + 0.02, 0.01, z]; M.tube([c, add(c, [0, 0, 0.07]), add(c, [0, 0, 0.09]), add(c, [0, 0, 0.12])], [0.019, 0.019, 0.008, 0.007], 6, K.glass, { cap0: true }); M.tube([add(c, [0, 0, 0.115]), add(c, [0, 0, 0.13])], [0.008, 0.008], 4, K.lid, { cap1: true }); x += 0.045; }
+          else x += 0.06;
+        } else {   // skulls
+          if (k < 0.7) { skullAt(M, [x + 0.05, 0.015, z], PI / 2 + (r() - 0.5) * 0.6, 0.62); x += 0.1; }
+          else { M.bone([x + 0.01, 0.03, z + 0.01], [x + 0.08, 0.04, z + 0.012], 0.008, K.bone, 4); M.bone([x, 0.02, z + 0.01], [x + 0.09, 0.0, z + 0.01], 0.009, K.bone, 4); x += 0.1; }
+        }
+      }
+    });
+    return { head: [0, 0, 0.8], hr: 0.1, fr: 0.14, top: 0.82, box: [W, D] };
+  }
+  // a stone altar with a cloth, candles and a gilt offering bowl (take the offering and the coins go)
+  function altar(st, M) {
+    const K = RC.prop, R = rnd(st), k = st.open == null ? 0 : ease(st.open);
+    M.box([0, 0, 0.03], I3, [0.34, 0.17, 0.03], K.stone);
+    M.box([0, 0, 0.19], I3, [0.29, 0.13, 0.14], K.side);
+    M.box([0, 0, 0.345], I3, [0.33, 0.155, 0.016], K.carved);
+    M.box([0, 0, 0.3625], I3, [0.09, 0.156, 0.0015], K.banner);   // the runner, over the top and down the front
+    M.box([0, 0.157, 0.29], I3, [0.09, 0.0015, 0.07], K.banner);
+    for (const sx of [-1, 1]) for (let j = 0; j < 3; j++) candleAt(M, [sx * (0.24 - j * 0.035), 0.06 - j * 0.06 + (j === 1 ? 0.03 : 0), 0.361], 0.05 + R(10 + j + (sx > 0 ? 3 : 0)) * 0.07);
+    const b = [0, 0.02, 0.364];
+    M.tube([b, add(b, [0, 0, 0.012]), add(b, [0, 0, 0.022]), add(b, [0, 0, 0.034])], [0.02, 0.012, 0.045, 0.058], 8, SW.gold, { cap0: true });
+    M.tube([add(b, [0, 0, 0.02]), add(b, [0, 0, 0.021])], [0.046, 0.046], 8, SW.dark, { cap1: true });
+    for (let i = 0; i < 7 && k < 1; i++) M.tube([add(b, [cos(i * 2.4) * 0.025 * (i ? 1 : 0), sin(i * 2.4) * 0.025 * (i ? 1 : 0), 0.024 + (i % 3) * 0.005 - k * 0.02]), add(b, [cos(i * 2.4) * 0.025 * (i ? 1 : 0), sin(i * 2.4) * 0.025 * (i ? 1 : 0), 0.028 + (i % 3) * 0.005 - k * 0.02])], [0.014 * (1 - k), 0.014 * (1 - k)], 6, SW.gold, { cap1: true });
+    return { head: [0, 0, 0.5], hr: 0.1, fr: 0.36 };
+  }
+  function fireCards(M, c, w, h, t) {
+    const K = RC.prop;
+    for (let i = 0; i < 3; i++) {
+      const a = i / 3 * PI + sin(t * 1.3) * 0.2, hh = h + sin(t * 9 + i * 2) * h * 0.2 + sin(t * 23 + i) * h * 0.1, sw = sin(t * 7 + i * 1.7) * w * 0.25;
+      const dx = cos(a) * w, dy = sin(a) * w;
+      M.card(add(c, [-dx, -dy, 0]), add(c, [dx, dy, 0]), add(c, [dx * 0.4 + sw, dy * 0.4, hh]), add(c, [-dx * 0.4 + sw, -dy * 0.4, hh]), K.fire);
+    }
+  }
+  // a stone hearth with its chimney breast going up the wall; a cook's pot hangs in it, or a smith's coals glow
+  function hearth(st, M) {
+    const K = RC.prop, v = st.v || {}, t = st.t + st.seed * 9, W = 0.36, D = 0.16;
+    for (const sx of [-1, 1]) { M.box([sx * (W - 0.07), 0, 0.2], I3, [0.07, D, 0.2], K.masonry); M.box([sx * (W - 0.07), 0, 0.01], I3, [0.08, D + 0.01, 0.01], K.stone); }
+    M.box([0, 0.01, 0.43], I3, [W + 0.02, D + 0.025, 0.035], K.carved);
+    M.box([0, -0.03, 0.7], I3, [W - 0.05, D - 0.04, 0.24], K.masonry);
+    M.box([0, -0.03, 0.95], I3, [W - 0.02, D - 0.02, 0.015], K.carved);
+    M.box([0, -D + 0.01, 0.2], I3, [W - 0.14, 0.01, 0.2], SW.dark);
+    M.box([0, 0, 0.385], I3, [W - 0.14, D, 0.012], SW.dark);
+    M.box([0, 0.01, 0.006], I3, [W - 0.14, D, 0.006], K.ember);
+    for (let i = 0; i < 2; i++) M.tube([[-0.13, -0.04 + i * 0.06, 0.03 + i * 0.012], [0.13, -0.02 + i * 0.03, 0.025 + i * 0.02]], [0.022, 0.02], 5, K.stave, { cap0: K.lid, cap1: K.lid });
+    for (let i = 0; i < 6; i++) M.gem([cos(i * 2.1) * 0.12, -0.02 + sin(i * 2.1) * 0.05, 0.02], 0.02, SW.ember);
+    fireCards(M, [0, -0.02, 0.03], v.forge ? 0.14 : 0.1, v.forge ? 0.2 : 0.15, t);
+    if (v.pot) {
+      M.tube([[0, -0.02, 0.38], [0, -0.02, 0.27]], [0.004, 0.004], 3, SW.iron);
+      M.tube([[0, -0.02, 0.15], [0, -0.02, 0.19], [0, -0.02, 0.24], [0, -0.02, 0.26]], [0.05, 0.08, 0.085, 0.07], 8, SW.iron, { cap0: true });
+      M.tube([[0, -0.02, 0.255], [0, -0.02, 0.256]], [0.068, 0.068], 8, SW.rust, { cap1: true });
+    }
+    if (v.forge) for (const sx of [-1, 1]) M.tube([[sx * 0.2, 0.17, 0.0], [sx * 0.23, 0.2, 0.17]], [0.006, 0.006], 3, SW.iron);   // tongs and poker leant by it
+    return { head: [0, 0, 0.8], hr: 0.1, fr: 0.3, live: 1 };
+  }
+  // an iron cauldron on a ring of stones over a fire: stew, or a glowing brew that bubbles
+  function cauldron(st, M) {
+    const K = RC.prop, R = rnd(st), v = st.v || {}, t = st.t + st.seed * 9, brew = v.brew;
+    for (let i = 0; i < 6; i++) { const a = i / 6 * PI * 2 + R(1); chunk(M, [cos(a) * 0.17, sin(a) * 0.17, 0], 0.045, 0.05, K.stone, a); }
+    for (let i = 0; i < 4; i++) M.gem([cos(i * 1.6) * 0.06, sin(i * 1.6) * 0.06, 0.015], 0.02, SW.ember);
+    fireCards(M, [0, 0, 0.01], 0.09, 0.08, t);
+    for (let i = 0; i < 3; i++) { const a = i / 3 * PI * 2; M.tube([[cos(a) * 0.1, sin(a) * 0.1, 0.03], [cos(a) * 0.09, sin(a) * 0.09, 0.09]], [0.008, 0.012], 4, SW.iron); }
+    M.tube([[0, 0, 0.07], [0, 0, 0.1], [0, 0, 0.16], [0, 0, 0.23], [0, 0, 0.255]], [0.05, 0.12, 0.145, 0.13, 0.135], 9, SW.iron, { cap0: true });
+    hoop(M, [0, 0, 0.255], 0.135, SW.iron);
+    for (const sx of [-1, 1]) M.tube([[sx * 0.14, 0, 0.24], [sx * 0.17, 0, 0.245], [sx * 0.17, 0, 0.215]], [0.006, 0.006, 0.006], 3, SW.iron);
+    const liq = brew ? SW.spore : SW.rust;
+    M.tube([[0, 0, 0.235], [0, 0, 0.236]], [0.128, 0.128], 9, liq, { cap1: true });
+    for (let i = 0; i < 4; i++) { const ph = (t * 0.8 + i * 0.27) % 1, a = i * 2.3 + R(5 + i); M.gem([cos(a) * 0.07, sin(a) * 0.07, 0.238 + ph * 0.01], 0.014 * sin(ph * PI), liq); }
+    if (brew) for (let i = 0; i < 3; i++) { const ph = (t * 0.5 + i / 3) % 1; M.gem([sin(t + i) * 0.04, cos(t * 0.7 + i) * 0.04, 0.26 + ph * 0.3], 0.01 * (1 - ph), SW.spore); }
+    return { head: [0, 0, 0.4], hr: 0.1, fr: 0.2, live: 1 };
+  }
+  // a smith's anvil on a stump, a hammer left on its face
+  function anvil(st, M) {
+    const K = RC.prop, R = rnd(st);
+    M.tube([[0, 0, 0], [0, 0, 0.08], [0, 0, 0.15]], [0.105, 0.092, 0.09], 8, K.stave, { cap1: K.lid, rot: R(1) });
+    hoop(M, [0, 0, 0.13], 0.093, SW.iron);
+    M.box([0, 0, 0.162], I3, [0.075, 0.055, 0.012], SW.iron);
+    M.box([0, 0, 0.19], I3, [0.045, 0.032, 0.018], SW.iron);
+    M.box([0, 0, 0.222], I3, [0.1, 0.045, 0.016], SW.iron);
+    M.box([0, 0, 0.2385], I3, [0.098, 0.043, 0.0015], K.steel);
+    M.tube([[0.1, 0, 0.222], [0.15, 0, 0.226], [0.2, 0, 0.234]], [[0.035, 0.016], [0.022, 0.011], [0.003, 0.003]], 5, SW.iron);
+    M.box([-0.11, 0, 0.226], I3, [0.012, 0.035, 0.012], SW.iron);
+    const a = R(2) * 1.2 - 0.6, h0 = [-0.04, 0.01, 0.245], h1 = add(h0, [cos(a) * 0.12, sin(a) * 0.12, 0.004]);
+    M.tube([h0, h1], [0.007, 0.006], 4, K.stave);
+    M.box(h0, rotZ(a), [0.014, 0.028, 0.012], SW.iron);
+    return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13 };
+  }
+  // shackles chained to the wall
+  function chains(st, M) {
+    const K = RC.prop, R = rnd(st);
+    for (const sx of [-0.12, 0.12]) {
+      const top = [sx, -0.03, 0.52], hang = R(sx > 0 ? 1 : 2), end = [sx * (0.5 + hang * 0.5), 0.0, 0.52 - 0.22 - hang * 0.16];
+      M.box(top, I3, [0.022, 0.006, 0.022], SW.iron); M.gem(add(top, [0, 0.01, 0]), 0.012, SW.rust);
+      for (let i = 0, n = 7; i < n; i++) { const a = lerp(top, end, i / n), b = lerp(top, end, (i + 0.9) / n); M.tube([a, b], [[0.008, 0.003], [0.008, 0.003]], 4, i % 2 ? SW.rust : SW.iron, { rot: i % 2 ? PI / 2 : 0 }); }
+      hoop(M, add(end, [0, 0.02, -0.01]), 0.026, SW.iron);
+    }
+    if (R(4) < 0.5) { boneHeap(M, R, 3, 0.1, 20); if (R(5) < 0.6) skullAt(M, [0.02, 0.04, 0], PI / 2 + R(6) - 0.5, 0.85); }
+    return { head: [0, 0, 0.5], hr: 0.05, fr: 0 };
+  }
+  // a hanging banner on a rod; its device is the house of whoever held this place
+  function banner(st, M) {
+    const K = RC.prop, z = min(1.0, (st.h || 1.6) - 0.12);
+    M.tube([[-0.16, -0.035, z], [0.16, -0.035, z]], [0.008, 0.008], 4, K.darkwood, { cap0: true, cap1: true });
+    for (const sx of [-1, 1]) M.gem([sx * 0.165, -0.035, z], 0.012, SW.gold);
+    const rows = [];
+    for (let i = 0; i <= 4; i++) { const k = i / 4, zz = z - 0.01 - k * 0.5, sw = sin(k * 3 + st.seed * 9) * 0.008; rows.push([[-0.13, -0.03 + sw, zz], [0, -0.025 + sw, zz], [0.13, -0.03 + sw, zz]]); }
+    M.sheet(rows, K.banner);
+    return { head: [0, 0, z], hr: 0.05, fr: 0 };
+  }
+  // a heap of coin and plate; when gathered it dwindles to a few strays
+  function coins(st, M) {
+    const R = rnd(st), k = st.open == null ? 0 : ease(st.open), s = 1 - k * 0.9;
+    M.tube([[0, 0, 0], [0, 0, 0.035 * s], [0, 0, 0.065 * s], [0, 0, 0.08 * s]], [0.15 * (1 - k * 0.6), 0.11 * (1 - k * 0.6), 0.05, 0.012], 8, SW.gold, { cap0: true, rot: R(1) });
+    for (let i = 0, n = Math.round(16 * (1 - k * 0.75)); i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = 0.08 + R(30 + i) * 0.14, c = [cos(a) * d, sin(a) * d, max(0, (0.15 - d) * 0.35 * s)], tl = (R(50 + i) - 0.5) * 0.6;
+      M.tube([c, add(c, [sin(tl) * 0.004, 0, 0.004])], [0.016, 0.016], 6, SW.gold, { cap0: true, cap1: true });
+    }
+    if (k < 0.5) {
+      if (R(2) < 0.6) { const c = [0.05, -0.04, 0.05 * s]; M.tube([c, add(c, [0, 0, 0.02]), add(c, [0, 0, 0.03]), add(c, [0, 0, 0.06])], [0.022, 0.006, 0.008, 0.024], 7, SW.gold, { cap0: true }); }   // a goblet
+      for (let i = 0; i < 3; i++) M.gem([cos(i * 2) * 0.06, sin(i * 2) * 0.06, 0.05 * s + 0.01], 0.014, [SW.red, SW.ice, SW.spore][i]);
+    }
+    return { head: [0, 0, 0.1], hr: 0.05, fr: 0.18, top: 0.07, rad: 0.13 };
+  }
+  // a cut-down barrel stood full of arrows
+  function quiver(st, M) {
+    const K = RC.prop, R = rnd(st), k = st.open == null ? 0 : ease(st.open);
+    M.tube([0, 0.05, 0.13, 0.2].map(z => [0, 0, z]), [0.095, 0.106, 0.104, 0.095], 8, K.stave, { rep: 1, cap0: K.lid, rot: R(1) });
+    M.tube([[0, 0, 0.18], [0, 0, 0.181]], [0.09, 0.09], 8, SW.dark, { cap1: true });
+    hoop(M, [0, 0, 0.04], 0.106, SW.iron); hoop(M, [0, 0, 0.17], 0.1, SW.iron);
+    for (let i = 0, n = Math.round(14 * (1 - k)); i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = sqrt(R(20 + i)) * 0.07, b = [cos(a) * d, sin(a) * d, 0.12], t = add(b, [cos(a) * 0.04 + (R(30 + i) - 0.5) * 0.04, sin(a) * 0.04, 0.24]);
+      M.tube([b, t], [0.0035, 0.0035], 3, K.stave);
+      const fl = sub(t, mul(nrm(sub(t, b)), 0.05));
+      M.card(fl, add(fl, [0.012, 0, 0.002]), add(t, [0.012, 0, -0.004]), t, K.linen);
+    }
+    return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13, top: 0.2, rad: 0.1 };
+  }
+  // a straw pallet on the floor
+  function straw(st, M) {
+    const K = RC.prop, R = rnd(st);
+    M.tube([[0, 0, 0], [0, 0, 0.025], [0, 0, 0.04]], [[0.24, 0.17], [0.2, 0.14], [0.06, 0.04]], 8, K.hay, { cap0: true, cap1: true, rot: R(1), side: [cos(R(2) * 6), sin(R(2) * 6), 0] });
+    for (let i = 0; i < 6; i++) { const a = R(10 + i) * PI * 2, d = 0.15 + R(20 + i) * 0.12, c = [cos(a) * d, sin(a) * d, 0.004]; M.card(c, add(c, [0.06, 0.02, 0]), add(c, [0.06, 0.03, 0.002]), add(c, [0, 0.01, 0.002]), K.hay); }
+    return { head: [0, 0, 0.05], hr: 0.05, fr: 0 };
+  }
+  const locker = (st, M) => chest(st, M, 1);
   // what each depth does to the things left lying in it: kelp hanging off them in the cistern, shelf fungus
   // sprouting in the hollows, smouldering embers in the cinder deeps, rime and icicles in the frost vaults
   function dress(st, M, info) {
@@ -1115,7 +1458,7 @@ const Models = (() => {
       for (let i = 0; i < 3; i++) M.gem(rim(R(210 + i) * PI * 2, 0.008, 0.03), 0.012 + R(220 + i) * 0.01, SW.ember);
     }
   }
-  const PROPS = { chest, barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
+  const PROPS = { table, bench, bed, rack, armorstand, shelf, altar, hearth, cauldron, anvil, chains, banner, coins, quiver, straw, locker, chest, barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
   function woodGrain(x, y, w, s, dark, light) { const g = fb(x * 3, y * 0.4, 0, 6, s), r = abs(sin((x + g * 6) * 1.7)); return mixC(dark, light, clamp(g * 0.9 + r * 0.25, 0, 1)); }
   function stoneTone(x, y, w, s) {
     const n = fb(x, y, w, 8, s), m = fb(x, y, w, 2, s + 3);
@@ -1225,6 +1568,105 @@ const Models = (() => {
       const spoke = abs(sp - Math.round(sp)) * r < 0.5, ring = abs(((r + sin(sp * PI) * 1.2) % 4.5) - 2.2) < 0.45 && r > 3;
       if (!spoke && !ring) return null;
       return [214, 214, 206, 150 + hash(x, y, 9) * 100 | 0];
+    });
+    // ---- furniture ----
+    const plankTone = (x, y, w, h, s, dark, light) => {   // planks running along u, 8 texels wide, with grain, seams, nails and knots
+      const r = y >> 3, ly = y & 7, off = hash(r, 2, s) * 40;
+      let c = scl(woodGrain(y, x + off, 0, s + r, dark, light), 0.8 + hash(r, 1, s) * 0.3);
+      if (ly === 0) c = scl(c, 0.35); else if (ly === 1) c = scl(c, 1.12); else if (ly === 7) c = scl(c, 0.72);
+      const butt = ((x + (r & 1) * 13 + (hash(r, 3, s) * 9 | 0)) % 26) === 0; if (butt) c = scl(c, 0.4);   // butt joints
+      const [kd] = cell(x * 0.6, y * 1.6, 7, s + 5, 0); if (kd < 0.16 && hash(r, 4, s) > 0.5) c = scl(c, 0.55 + kd * 2);   // knots
+      if ((ly === 3 || ly === 4) && ((x + (r & 1) * 13 + 2) % 26 === 0 || (x + (r & 1) * 13 + 24) % 26 === 0)) c = [138, 132, 122];   // nail heads
+      if (fb(x, y, w, 9, s + 7) > 0.72) c = mixC(c, [44, 34, 26], 0.35);   // grime and wear
+      return c;
+    };
+    paint(T, K.plank, (x, y, w, h) => plankTone(x, y, w, h, 600, [82, 54, 32], [152, 108, 64]));
+    paint(T, K.darkwood, (x, y, w, h) => plankTone(x, y, w, h, 610, [46, 30, 20], [104, 70, 42]));
+    const SPINE = [[112, 34, 30], [38, 58, 96], [44, 76, 42], [124, 92, 48], [74, 40, 74], [36, 34, 38], [132, 60, 34], [86, 78, 62]];
+    paint(T, K.books, (x, y, w, h) => {   // spines: each a different width and leather, gilt bands, worn edges
+      let e = 0, i = 0, x0 = 0; while (true) { const bw = 3 + (hash(i, 0, 620) * 4 | 0); if (x < e + bw) { x0 = e; break; } e += bw; i++; }
+      const bw = 3 + (hash(i, 0, 620) * 4 | 0), lx = x - x0, base = SPINE[(hash(i, 1, 620) * SPINE.length) | 0], top = (hash(i, 2, 620) * 5) | 0;
+      if (y < top) return [20, 16, 14];   // shorter books leave a gap above
+      let c = scl(base, 0.8 + fb(x, y, w, 5, 621) * 0.35);
+      if (lx === 0) c = scl(c, 0.45); else if (lx === bw - 1) c = scl(c, 0.7); else if (lx === 1) c = scl(c, 1.2);
+      const v = (y - top) / (h - top), g = hash(i, 3, 620);
+      if (g > 0.35 && (abs(v - 0.12) < 0.03 || abs(v - 0.86) < 0.03)) c = [196, 156, 74];   // gilt bands
+      if (g > 0.6 && abs(v - 0.45) < 0.12 && lx > 0 && lx < bw - 1 && (y & 1)) c = mixC(c, [210, 176, 96], 0.6);   // a lettered label
+      if (y > h - 2) c = scl(c, 0.6);
+      return c;
+    });
+    paint(T, K.tome, (x, y, w, h) => {   // a book's cover: tooled leather with a gilt border and corner pieces
+      let c = scl([96, 40, 30], 0.75 + fb(x, y, w, 6, 630) * 0.4);
+      const b = min(x, y, w - 1 - x, h - 1 - y);
+      if (b === 2) c = [180, 140, 64]; else if (b < 2) c = scl(c, 0.8);
+      if ((x < 6 || x > w - 7) && (y < 6 || y > h - 7) && b > 2) c = [170, 130, 60];
+      if (abs(x - w / 2) + abs(y - h / 2) < 5 && abs(x - w / 2) + abs(y - h / 2) > 3) c = [196, 156, 74];
+      return c;
+    });
+    paint(T, K.page, (x, y, w, h) => {
+      let c = scl([214, 196, 150], 0.82 + fb(x, y, w, 5, 640) * 0.2);
+      if (y > 1 && y < h - 2 && x > 1 && x < w - 2 && y % 2 === 0 && hash(x >> 1, y, 641) > 0.3) c = [92, 74, 56];   // lines of script
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) c = scl(c, 0.8);
+      return c;
+    });
+    paint(T, K.straw, (x, y, w, h) => {   // a ticking cover stuffed with straw: stripes of linen
+      let c = scl(((x >> 2) & 1) ? [176, 160, 120] : [150, 136, 100], 0.8 + fb(x, y, w, 5, 650) * 0.3);
+      if (fb(x, y, w, 6, 651) > 0.66) c = mixC(c, [90, 72, 46], 0.45);
+      if (hash(x, y, 652) > 0.93) c = [204, 180, 96];   // straw poking through
+      return c;
+    });
+    paint(T, K.hay, (x, y, w, h) => {
+      const s = abs(sin(x * 1.9 + fb(x, y, w, 4, 660) * 8)), n = hash(x, y >> 1, 661);
+      return scl(mixC([132, 104, 48], [214, 182, 96], s), 0.7 + n * 0.4);
+    });
+    paint(T, K.wool, (x, y, w, h) => {   // a coarse wool blanket, checked, darned and stained
+      const chk = ((x >> 2) + (y >> 2)) & 1, st = (y % 16 === 2 || y % 16 === 3);
+      let c = scl(chk ? [112, 52, 40] : [92, 42, 34], 0.85 + fb(x, y, w, 4, 670) * 0.25 + ((x ^ y) & 1) * 0.05);
+      if (st) c = [150, 120, 70];
+      if (fb(x, y, w, 8, 671) > 0.7) c = mixC(c, [52, 40, 32], 0.4);
+      return c;
+    });
+    paint(T, K.leather, (x, y, w, h) => { let c = scl([104, 66, 38], 0.7 + fb(x, y, w, 4, 680) * 0.45); if (hash(x, y, 681) > 0.9) c = scl(c, 0.7); return c; });
+    paint(T, K.linen, (x, y, w, h) => scl([200, 190, 164], 0.78 + fb(x, y, w, 6, 690) * 0.22 + ((x + y) & 1) * 0.04));
+    paint(T, K.glass, (x, y, w, h) => { const v = abs(x - 7.5) / 8; return [40 + (1 - v) * 40, 70 + (1 - v) * 50, 52 + (1 - v) * 30, 230]; });
+    paint(T, K.banner, (x, y, w, h) => {   // a crimson field, a gilt border and the house device: a key over a descending stair
+      const v = y / h, cx = x - (w - 1) / 2;
+      if (v > 0.84 && abs(cx) < (v - 0.84) * 60) return null;   // swallowtail
+      let c = scl([128, 28, 32], 0.75 + fb(x, y, w, 6, 700) * 0.35 + ((x ^ y) & 1) * 0.04);
+      const b = min(x, w - 1 - x, y);
+      if (b === 1 || (v > 0.8 && abs(abs(cx) - (v - 0.84) * 60) < 1.2)) c = [196, 150, 66];
+      else if (b === 0) c = scl(c, 0.6);
+      const ey = y - h * 0.36;
+      if (Math.hypot(cx, ey + 6) < 4 && Math.hypot(cx, ey + 6) > 2.2) c = [210, 168, 74];   // the key's bow
+      if (abs(cx) < 1 && ey > -3 && ey < 9) c = [210, 168, 74];                                    // its shank
+      if (ey > 5 && ey < 9 && cx > 0 && cx < 4 && (y & 1)) c = [210, 168, 74];                     // its bit
+      for (let i = 0; i < 4; i++) { const sy = h * 0.62 + i * 3, sx = -9 + i * 4; if (y >= sy && y < sy + 2 && cx >= sx && cx < sx + 7) c = [190, 146, 64]; }   // the stair
+      if (fb(x, y, w, 8, 701) > 0.74) c = scl(c, 0.7);
+      return c;
+    });
+    paint(T, K.masonry, (x, y, w, h) => {   // dressed blocks in courses, mortar between, soot-stained toward the top
+      const row = y >> 3, ly = y & 7, lx = (x + (row & 1) * 8) & 15;
+      let c = scl(stoneTone(x, y, w, 720), 0.9 + hash((x + (row & 1) * 8) >> 4, row, 721) * 0.2);
+      if (ly === 0 || lx === 0) c = scl([58, 52, 46], 0.8 + hash(x, y, 722) * 0.3);
+      else if (ly === 1 || lx === 1) c = scl(c, 1.12); else if (ly === 7 || lx === 15) c = scl(c, 0.78);
+      c = mixC(c, [30, 26, 24], clamp((1 - y / h) * 0.5 * fb(x, y, w, 8, 723), 0, 0.5));
+      return c;
+    });
+    paint(T, K.steel, (x, y, w, h) => {   // polished steel: a bright streak, the edge catching the light, nicks and a little rust
+      const u = x / w, g = 0.62 + 0.5 * Math.pow(abs(sin(u * PI * 1.5 + 0.3)), 3) + fb(x, y, w, 4, 730) * 0.15;
+      let c = scl([150, 156, 162], g);
+      if (x < 2 || x > w - 3) c = [214, 220, 226];
+      if (fb(x, y, w, 6, 731) > 0.74) c = mixC(c, [110, 62, 34], 0.5);
+      if (hash(x, y >> 1, 732) > 0.96) c = scl(c, 0.6);
+      return c;
+    });
+    paint(T, K.plate, (x, y, w, h) => {   // plate armour: lames with rolled edges, rivets, wear on the high points
+      const v = y % 11, g = 0.7 + 0.35 * Math.pow(abs(sin(x / w * PI * 2)), 2) + fb(x, y, w, 5, 740) * 0.15;
+      let c = scl([132, 138, 144], g);
+      if (v === 0) c = [44, 42, 44]; else if (v === 1) c = [196, 202, 208];
+      if (v === 5 && (x % 8 === 3)) c = [222, 208, 160];   // rivets
+      if (fb(x, y, w, 7, 741) > 0.7) c = mixC(c, [104, 58, 32], 0.45);
+      return c;
     });
     // the skull is the Bone Rattler's own, with its eye lights put out
     const S = texOf('skeleton'), sr = RC.skeleton.skull, d = K.skull;

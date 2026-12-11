@@ -191,6 +191,10 @@ const Dungeon = (() => {
     crate:       { dur: 0.75, say: 'Pry open the crate', empty: 0.3, gold: 1 },
     sarcophagus: { dur: 1.3, say: 'Push the coffin lid', empty: 0.15, gold: 2.5 },
     chest:       { dur: 0.9, say: 'Open the chest', empty: 0, gold: 5 },
+    locker:      { dur: 0.7, say: 'Open the footlocker', empty: 0.3, gold: 1.1 },
+    quiver:      { dur: 0.5, say: 'Take the arrows', empty: 0.15, gold: 0.2 },
+    coins:       { dur: 0.7, say: 'Gather the coins', empty: 0, gold: 3 },
+    altar:       { dur: 0.6, say: 'Take the offering', empty: 0, gold: 2.2 },
   };
   // how each depth weathers what lies in it (models.js dress()) and tints its wood and clay
   const DRESS = { cistern: 'kelp', fungal: 'sprout', cinder: 'soot', frost: 'rime' };
@@ -205,28 +209,103 @@ const Dungeon = (() => {
   };
   const SOLID = { chest: 0.21, barrel: 0.17, crate: 0.19, sack: 0.15, urn: 0.12, cage: 0.27, mushrooms: 0.12, embers: 0.12, crystals: 0.11, brazier: 0.17 };
   const STONE_TINT = { crypt: [1, 0.95, 0.86], cistern: [0.82, 0.94, 1], fungal: [0.95, 0.82, 1], cinder: [0.72, 0.62, 0.6], frost: [0.9, 1, 1.15] };
-  const STONY = { sarcophagus: 1, rubble: 1 };
+  const STONY = { sarcophagus: 1, rubble: 1, altar: 1, hearth: 1 };
   const CLUSTER = { barrel: 1, crate: 1, sack: 1, urn: 1 };
   function weighted(tab) { const e = Object.entries(tab), sum = e.reduce((a, r) => a + r[1], 0); let k = rng() * sum; for (const [t, w] of e) if ((k -= w) < 0) return t; return e[0][0]; }
   function addProp(kind, x, y, face, extra) {
-    const p = Object.assign({ kind, x, y, face, seed: rng(), z: floorAt(x, y), cache: {}, col: SOLID[kind] ? [[0, 0, SOLID[kind]]] : null }, extra);
+    const p = Object.assign({ kind, x, y, face, seed: rng(), z: floorAt(x, y), cache: {}, col: SOLID[kind] ? [[0, 0, SOLID[kind]]] : null, rt: curRT }, extra);
     if (STONY[kind]) p.tint = STONE_TINT[biome.key];
-    if (LOOT[kind]) { p.loot = LOOT[kind]; p.open = 0; p.dress = DRESS[biome.key] || null; if (!STONY[kind]) p.tint = WOOD_TINT[biome.key]; }
+    if (WOODY[kind]) p.tint = WOOD_TINT[biome.key];
+    if (DRESSABLE[kind] && rng() < DRESSABLE[kind]) p.dress = DRESS[biome.key] || null;
+    if (LOOT[kind]) { p.loot = LOOT[kind]; p.open = 0; }
     props.push(p); return p;
   }
+  // ---------- Room types ----------
+  // Every room is given a use, drawn from what each depth would plausibly hold. Sources: the Dungeon Master's Guide
+  // chamber-purpose tables (armoury, barracks, chapel, guardroom, cells, treasure vault) and the rooms of a real
+  // castle (great hall, kitchen, buttery and cellar, larder, solar library, chapel). It sets the furniture, what lies in
+  // the containers, and the name you see on walking in.
+  const RT = {
+    plain:    { },
+    tomb:     { name: 'Burial Vault' },
+    ossuary:  { name: 'Ossuary', wall: { shelf: 5, bones: 3, urn: 2, candles: 2 }, v: { shelf: { fill: 'skulls' } }, floor: { bones: 5, candles: 1 }, store: { urn: 2, candles: 1 }, centre: ['bones', 'candles', 'bones'], loot: { gold: 1.2 } },
+    chapel:   { name: 'Chapel', min: 5, wall: { banner: 2, candles: 3, urn: 2 }, floor: { candles: 1 }, centre: 'pews', loot: { gold: 1.5, potion: 1.4 } },
+    library:  { name: 'Library', wall: { shelf: 7, candles: 1, chest: 0.3 }, v: { shelf: { fill: 'books' }, table: { set: 'study', dark: 1 }, bench: { dark: 1 } }, floor: { candles: 0.5 }, centre: 'tables', tables: 2, loot: { gold: 1.2, potion: 1.3 } },
+    armory:   { name: 'Armoury', wall: { rack: 5, armorstand: 3, quiver: 2, crate: 1, locker: 1, banner: 1 }, store: { quiver: 2, crate: 2 }, centre: ['armorstand', 'quiver'], loot: { ammo: 3, gold: 0.8 } },
+    barracks: { name: 'Barracks', wall: { bed: 6, locker: 3, rack: 1, banner: 1, straw: 1 }, v: { table: { set: 'guard' } }, floor: { straw: 1 }, centre: 'tables', tables: 1, loot: { ammo: 1.6, gold: 1 } },
+    kitchen:  { name: 'Kitchen', once: ['hearth'], wall: { shelf: 2, barrel: 3, sack: 3, crate: 1 }, v: { shelf: { fill: 'jars' }, hearth: { pot: 1 }, table: { set: 'kitchen' } }, store: { sack: 2, barrel: 2 }, centre: ['table', 'cauldron'], loot: { potion: 2.2, gold: 0.5 } },
+    larder:   { name: 'Storeroom', wall: { shelf: 3, barrel: 4, crate: 4, sack: 4 }, v: { shelf: { fill: 'jars' } }, store: { barrel: 3, crate: 3, sack: 3 }, centre: 'heap', loot: { potion: 1.4, gold: 0.7 } },
+    cellar:   { name: 'Wine Cellar', wall: { shelf: 3, barrel: 6 }, v: { shelf: { fill: 'bottles' } }, store: { barrel: 4 }, centre: 'heap', loot: { gold: 1, potion: 1.6 } },
+    dining:   { name: 'Dining Hall', min: 6, wall: { banner: 3, shelf: 1, barrel: 1, candles: 1 }, v: { shelf: { fill: 'jars' }, table: { set: 'dine', cloth: 1 } }, centre: 'tables', tables: 8, loot: { gold: 1.1 } },
+    treasury: { name: 'Treasury', wall: { chest: 2, coins: 3, urn: 2, armorstand: 1 }, store: { coins: 2, urn: 1 }, centre: ['coins', 'chest', 'coins', 'coins'], loot: { gold: 2.2 } },
+    prison:   { name: 'Cells', wall: { chains: 5, cage: 2, straw: 2, bones: 2 }, floor: { bones: 3, straw: 1 }, store: { bones: 1 }, loot: { gold: 0.5 } },
+    forge:    { name: 'Forge', once: ['hearth'], wall: { rack: 3, crate: 2, barrel: 2, quiver: 1, embers: 1 }, v: { hearth: { forge: 1 } }, store: { crate: 2, barrel: 1 }, centre: ['anvil', 'barrel', 'embers'], loot: { ammo: 2.2 } },
+    lab:      { name: "Alchemist's Workshop", wall: { shelf: 4, sack: 2, urn: 1, candles: 1 }, v: { shelf: { fill: 'jars' }, cauldron: { brew: 1 }, table: { set: 'alch', dark: 1 } }, store: { sack: 2, urn: 1 }, centre: ['cauldron', 'table'], loot: { potion: 3, gold: 0.8 } },
+  };
+  const ROOM_MIX = {
+    crypt:   { room: { tomb: 3, ossuary: 3, library: 2, chapel: 1.5, armory: 1, prison: 1, treasury: 0.6 }, hall: { chapel: 3, dining: 1, tomb: 1, library: 1 }, pit: { ossuary: 2, tomb: 1 } },
+    cistern: { room: { larder: 3, cellar: 2, barracks: 2, armory: 2, prison: 2, kitchen: 1.5, plain: 1.5, treasury: 0.5 }, hall: { dining: 2, barracks: 1, larder: 2 }, pit: { prison: 1, plain: 2 } },
+    fungal:  { room: { lab: 3, larder: 3, kitchen: 2, barracks: 1, library: 1, prison: 1, plain: 2, treasury: 0.4 }, hall: { dining: 1, lab: 1, larder: 2 }, pit: { plain: 2, lab: 1 } },
+    cinder:  { room: { forge: 4, armory: 3, barracks: 2, prison: 2, kitchen: 1, larder: 1, treasury: 0.5 }, hall: { forge: 2, armory: 1, dining: 1, barracks: 1 }, pit: { prison: 1, forge: 1 } },
+    frost:   { room: { tomb: 3, library: 2, larder: 2, chapel: 1, armory: 1, cellar: 1, treasury: 0.8 }, hall: { chapel: 2, tomb: 1, dining: 1, library: 1 }, pit: { tomb: 2 } },
+  };
+  // each depth leaves its mark in every room, and the crypt keeps no stores of food
+  const FLAVOUR = { fungal: { mushrooms: 1 }, frost: { crystals: 1 }, cinder: { embers: 0.6 }, cistern: { kelp: 1 }, crypt: { candles: 0.6 } };
+  const BAN = { crypt: { barrel: 1, crate: 1, sack: 1 } };
+  // how a piece sits against a wall: how far toward the wall from the tile centre, its collision circles (model
+  // space: x along the wall, y out into the room) and how much room it wants
+  const WF = {
+    shelf: { off: 0.39, col: [[-0.17, 0, 0.12], [0.17, 0, 0.12]], r: 0.6 }, rack: { off: 0.37, col: [[-0.15, 0, 0.1], [0.15, 0, 0.1]], r: 0.55 },
+    armorstand: { off: 0.28, col: [[0, 0, 0.12]], r: 0.5 }, bed: { off: 0.12, col: [[0, -0.18, 0.16], [0, 0.14, 0.16]], r: 0.6 },
+    locker: { off: 0.3, col: [[0, 0, 0.16]], r: 0.45 }, hearth: { off: 0.34, col: [[-0.22, 0, 0.16], [0, 0, 0.16], [0.22, 0, 0.16]], r: 0.8 },
+    chains: { off: 0.47, r: 0.45 }, banner: { off: 0.47, r: 0.4 }, straw: { off: 0.2, r: 0.5 },
+    quiver: { off: 0.27, col: [[0, 0, 0.12]], r: 0.4 }, coins: { off: 0.26, col: [[0, 0, 0.12]], r: 0.4 }, chest: { off: 0.25, col: [[0, 0, 0.21]], r: 0.6 },
+  };
+  const TALL = { shelf: 1, hearth: 1, rack: 1, chains: 1, banner: 1 };
+  const WOODY = { crate: 1, barrel: 1, chest: 1, sack: 1, locker: 1, quiver: 1, table: 1, bench: 1, bed: 1, shelf: 1 };
+  const DRESSABLE = { crate: 1, barrel: 1, chest: 1, sack: 1, urn: 1, sarcophagus: 1, locker: 1, quiver: 1, table: 0.4, bed: 0.5, shelf: 0.5 };
+  let curRT = null;
   function decorate() {
-    const D = DECOR[biome.key], inRoom = new Uint8Array(MW * MH);
+    const D = DECOR[biome.key], inRoom = new Uint8Array(MW * MH), ban = BAN[biome.key] || {}, flav = FLAVOUR[biome.key] || {};
     const wallT = i => map[i] === 1 || map[i] === 4, door = i => map[i] === EXIT || map[i] === ENTRANCE;
     const busy = (x, y, r) => props.some(p => Math.hypot(p.x - x, p.y - y) < r) || things.some(t => Math.hypot(t.x - x, t.y - y) < r + 0.5)
       || enemies.some(e => Math.hypot(e.x - x, e.y - y) < 0.6) || Math.hypot(P.x - x, P.y - y) < 1.4;
     const flat = i => map[i] === 0 && !FSX[i] && !FSY[i];
+    const fit = tab => { const o = {}; for (const k in tab) if (!ban[k]) o[k] = tab[k]; return o; };
+    // place a piece; col is in model space (x across, y forward) and turned to the world here
+    const place = (kind, x, y, face, v, col, extra) => {
+      const fx = Math.cos(face), fy = Math.sin(face);
+      return addProp(kind, x, y, face, Object.assign({ v: v || null, col: col ? col.map(([mx, my, cr]) => [fy * mx + fx * my, -fx * mx + fy * my, cr]) : (SOLID[kind] ? [[0, 0, SOLID[kind]]] : null) }, extra));
+    };
+    const vOf = (T, kind) => kind === 'bed' ? { bunk: rng() < 0.45 } : (T.v && T.v[kind]) || null;
     // a treasure chest or two, in rooms well away from the way in
     const far = rooms.filter(r => r.kind !== 'arena' && Math.hypot(r.cx - P.x, r.cy - P.y) > 7);
     for (let i = far.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0; [far[i], far[j]] = [far[j], far[i]]; }
     const chestRooms = new Set(far.slice(0, 1 + (rng() < 0.5 ? 1 : 0) + (level % 5 === 0 ? 1 : 0)));
+    // what each room is for
+    const base = ROOM_MIX[biome.key] || ROOM_MIX.crypt, mix = {}; let vaults = 0;
+    for (const k in base) mix[k] = Object.assign({}, base[k]);
+    for (const r of rooms) {
+      r.type = null; r.seen = false;
+      if (r.kind === 'arena') continue;
+      const home = P.x >= r.x - 1 && P.x < r.x + r.w + 1 && P.y >= r.y - 1 && P.y < r.y + r.h + 1;
+      for (let k = 0; k < 8 && !r.type; k++) {
+        const t = weighted(mix[r.kind] || mix.room), T = RT[t];
+        if (t === 'treasury' && (home || vaults || !far.includes(r))) continue;
+        if (T.min && (r.w < T.min || r.h < T.min)) continue;
+        r.type = t;
+      }
+      r.type = r.type || 'plain';
+      for (const k in mix) if (mix[k][r.type]) mix[k][r.type] *= 0.4;   // the next room is likely something else
+      if (r.type === 'treasury') { vaults++; chestRooms.add(r); }
+    }
     for (const r of rooms) {
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) inRoom[y * MW + x] = 1;
       if (r.kind === 'arena') continue;
+      const T = RT[r.type], own = !T.wall;   // plain rooms and tombs keep the depth's own furnishing
+      curRT = r.type;
+      const WALL = own ? D.wall : fit(Object.assign({}, T.wall, flav)), STORE = own ? D.store : T.store ? fit(T.store) : null;
+      const FLOOR = own ? D.floor : Object.assign({}, D.floor, T.floor || {});
       const spots = [], corners = [];
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
         const i = y * MW + x; if (!flat(i)) continue;
@@ -240,46 +319,59 @@ const Dungeon = (() => {
         const wx = ws.find(w => w[0]), wy = ws.find(w => w[1]);
         if (wx && wy) corners.push({ x: x + 0.5 + wx[0] * 0.49, y: y + 0.5 + wy[1] * 0.49, ix: -wx[0], iy: -wy[1] });
       }
+      const wallPiece = (kind, sp) => {
+        const f = WF[kind], { dx, dy } = sp, x = sp.tx + 0.5 + dx * f.off, y = sp.ty + 0.5 + dy * f.off, face = Math.atan2(-dy, -dx);
+        if (kind === 'banner') { if (props.some(p => TALL[p.kind] && Math.hypot(p.x - x, p.y - y) < 0.8)) return false; }
+        else if (busy(x, y, f.r)) return false;
+        if (kind === 'bed') { const fx = sp.tx + 0.5 - dx * 0.3, fy = sp.ty + 0.5 - dy * 0.3; if (!flat(tileOf(fx, fy)) || busy(fx, fy, 0.35)) return false; }
+        if (kind === 'chest' && (r.chests = (r.chests || 0) + 1) > 3) return false;
+        place(kind, x, y, face, vOf(T, kind), f.col, { h: ceilAt(x, y) - floorAt(x, y) });
+        return true;
+      };
       let want = Math.round(spots.length * (r.kind === 'hall' ? 0.62 : 0.55) * (0.75 + rng() * 0.5));
       for (let tries = 0; chestRooms.has(r) && tries < 30 && spots.length; tries++) {
         const sp = spots[(rng() * spots.length) | 0], { dx, dy } = sp, x = sp.tx + 0.5 + dx * 0.25, y = sp.ty + 0.5 + dy * 0.25;
         if (busy(x, y, 0.6)) continue;
-        addProp('chest', x, y, Math.atan2(-dy, -dx)); break;
+        addProp('chest', x, y, Math.atan2(-dy, -dx)); r.chests = 1; break;
       }
+      for (const k of T.once || []) for (let tries = 0; tries < 40 && spots.length; tries++) if (wallPiece(k, spots[(rng() * spots.length) | 0])) { want--; break; }
+      // the middle of the room: rows of tables, pews before an altar, or a working centrepiece
+      if (T.centre === 'tables') tableRows(r, T); else if (T.centre === 'pews') pews(r, T); else if (Array.isArray(T.centre)) centrePieces(r, T);
       for (let tries = 0; want > 0 && tries < 200; tries++) {
         const sp = spots[(rng() * spots.length) | 0]; if (!sp) break;
-        const kind = weighted(D.wall), { dx, dy } = sp;
+        const kind = weighted(WALL), { dx, dy } = sp;
         if (kind === 'sarcophagus') {
           const x = sp.tx + 0.5 + dx * 0.27, y = sp.ty + 0.5 + dy * 0.27;
           if (busy(x, y, 0.75)) continue;
           addProp(kind, x, y, Math.atan2(dx, -dy), { col: [[-dy * 0.24, dx * 0.24, 0.19], [dy * 0.24, -dx * 0.24, 0.19], [0, 0, 0.19]] });
           want--; continue;
         }
+        if (WF[kind]) { if (wallPiece(kind, sp)) want--; continue; }
         const x = sp.tx + 0.5 + dx * 0.24, y = sp.ty + 0.5 + dy * 0.24;
         if (busy(x, y, 0.55)) continue;
         addProp(kind, x, y, Math.atan2(-dy, -dx) + (rng() - 0.5) * 0.9); want--;
         if (CLUSTER[kind]) for (const sd of [1, -1]) {   // stores come in little groups
           if (rng() < 0.3) continue;
-          const k2 = rng() < 0.6 ? kind : weighted(D.wall), x2 = x - dy * 0.4 * sd + dx * (rng() - 0.5) * 0.06, y2 = y + dx * 0.4 * sd + dy * (rng() - 0.5) * 0.06;
-          if (k2 === 'sarcophagus' || !flat(tileOf(x2, y2)) || solidAt(x2, y2, 0.15) || busy(x2, y2, 0.36)) continue;
+          const k2 = rng() < 0.6 ? kind : weighted(WALL), x2 = x - dy * 0.4 * sd + dx * (rng() - 0.5) * 0.06, y2 = y + dx * 0.4 * sd + dy * (rng() - 0.5) * 0.06;
+          if (k2 === 'sarcophagus' || WF[k2] || !flat(tileOf(x2, y2)) || solidAt(x2, y2, 0.15) || busy(x2, y2, 0.36)) continue;
           addProp(k2, x2, y2, Math.atan2(-dy, -dx) + (rng() - 0.5) * 1.2);
         }
       }
       // a store pile or two heaped into the corners
-      for (const c of corners) {
+      if (STORE) for (const c of corners) {
         if (rng() > 0.6) continue;
         for (const [a, b] of [[0.27, 0.27], [0.66, 0.25], [0.25, 0.66], [0.62, 0.62], [1.02, 0.26]]) {
           if (rng() < 0.25) continue;
           const x = c.x + c.ix * a, y = c.y + c.iy * b;
           if (!flat(tileOf(x, y)) || solidAt(x, y, 0.18) || busy(x, y, 0.34)) continue;
-          addProp(weighted(D.store), x, y, Math.atan2(c.iy, c.ix) + (rng() - 0.5) * 1.4);
+          addProp(weighted(STORE), x, y, Math.atan2(c.iy, c.ix) + (rng() - 0.5) * 1.4);
         }
       }
-      // bigger rooms get a heap of stores out in the open too
-      for (let n = r.w >= 6 && r.h >= 6 ? 1 + (r.w * r.h > 60 ? 1 : 0) : 0; n > 0; n--) {
+      // bigger rooms of stores (and the depth's own rooms) get a heap out in the open too
+      if (own || T.centre === 'heap') for (let n = r.w >= 6 && r.h >= 6 ? 1 + (r.w * r.h > 60 ? 1 : 0) : 0; n > 0; n--) {
         const cx = r.x + 2 + rng() * (r.w - 4), cy = r.y + 2 + rng() * (r.h - 4);
         if (busy(cx, cy, 0.9)) continue;
-        if (D.heap) {   // a burial chamber: one coffin out in the middle, candles at its foot
+        if (own && D.heap) {   // a burial chamber: one coffin out in the middle, candles at its foot
           const k = weighted(D.heap), a = rng() < 0.5 ? 0 : Math.PI / 2;
           if (!flat(tileOf(cx, cy)) || solidAt(cx, cy, 0.5)) continue;
           addProp(k, cx, cy, a, k === 'sarcophagus' ? { col: [[-Math.sin(a) * 0.24, Math.cos(a) * 0.24, 0.19], [Math.sin(a) * 0.24, -Math.cos(a) * 0.24, 0.19], [0, 0, 0.19]] } : null);
@@ -289,20 +381,106 @@ const Dungeon = (() => {
         for (let j = 0, m = 3 + (rng() * 3 | 0); j < m; j++) {
           const a = j / m * 6.28 + rng() * 0.6, d = j ? 0.36 + rng() * 0.1 : 0, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
           if (!flat(tileOf(x, y)) || solidAt(x, y, 0.18) || busy(x, y, 0.32)) continue;
-          addProp(weighted(D.store), x, y, rng() * 6.3);
+          addProp(weighted(STORE || D.store), x, y, rng() * 6.3);
         }
       }
-      for (let k = Math.round(r.w * r.h / 10 * (0.5 + rng())); k > 0; k--) {
+      for (let k = Math.round(r.w * r.h / 10 * (own ? 0.5 + rng() : 0.2 + rng() * 0.4)); k > 0; k--) {
         const x = r.x + 0.6 + rng() * (r.w - 1.2), y = r.y + 0.6 + rng() * (r.h - 1.2);
         if (!flat(tileOf(x, y)) || solidAt(x, y, 0.2) || busy(x, y, 0.6)) continue;
-        addProp(weighted(D.floor), x, y, rng() * 6.3);
+        const kind = weighted(FLOOR); addProp(kind, x, y, rng() * 6.3);
       }
-      for (const c of corners) if (rng() < D.web) addProp('web', c.x, c.y, c.ix === c.iy ? Math.atan2(0, c.ix) : Math.atan2(c.iy, 0), { h: ceilAt(c.x, c.y) - floorAt(c.x, c.y) });
+      for (const c of corners) if (rng() < D.web * (r.type === 'plain' || r.type === 'tomb' || r.type === 'prison' || r.type === 'ossuary' ? 1 : 0.5)) addProp('web', c.x, c.y, c.ix === c.iy ? Math.atan2(0, c.ix) : Math.atan2(c.iy, 0), { h: ceilAt(c.x, c.y) - floorAt(c.x, c.y) });
     }
+    curRT = null;
     // now and then something lies in a passage
     for (let i = 0; i < MW * MH; i++) if (!inRoom[i] && flat(i) && reach[i] && rng() < 0.05) {
       const x = (i % MW) + 0.5 + (rng() - 0.5) * 0.4, y = ((i / MW) | 0) + 0.5 + (rng() - 0.5) * 0.4;
       if (!busy(x, y, 0.8)) addProp(rng() < 0.6 ? 'bones' : 'rubble', x, y, rng() * 6.3);
+    }
+
+    // ---- centre layouts ----
+    // (along, across) tile steps in a room, along its longer side
+    function axes(r) {
+      const alongX = r.w >= r.h, A = alongX ? r.w : r.h, C = alongX ? r.h : r.w;
+      const at = (a, c) => alongX ? [r.x + a, r.y + c] : [r.x + c, r.y + a];
+      return { alongX, A, C, at, face: alongX ? Math.PI / 2 : 0 };   // a face that turns a model's x along the room
+    }
+    // rows of tables with a bench either side, kept two tiles in from the walls so the edges stay walkable
+    function tableRows(r, T) {
+      const { alongX, A, C, at, face } = axes(r), dine = T.v && T.v.table && T.v.table.set === 'dine';
+      let left = T.tables || 1;
+      const rowsC = []; for (let c = 2; c <= C - 3; c++) rowsC.push(c);
+      if (!dine) rowsC.sort((a, b) => Math.abs(a - (C - 1) / 2) - Math.abs(b - (C - 1) / 2));   // a guardroom's table goes in the middle
+      const used = [];
+      for (const c of rowsC) {
+        if (left <= 0) break;
+        if (used.some(u => Math.abs(u - c) < 2)) continue;
+        let a = 2, made = false;
+        while (a <= A - 3 && left > 0) {
+          const [tx, ty] = at(a, c), i0 = ty * MW + tx;
+          if (!flat(i0) || busy(tx + 0.5, ty + 0.5, 0.75) || (r.kind === 'hall' && FB[i0] !== r.z)) { a++; continue; }
+          let b = a; const lim = dine ? A - 3 : Math.min(A - 3, a + 1);
+          while (b + 1 <= lim) { const [ux, uy] = at(b + 1, c), i = uy * MW + ux; if (!flat(i) || FB[i] !== FB[i0] || busy(ux + 0.5, uy + 0.5, 0.75)) break; b++; }
+          for (let s = a; s <= b; s += 2) {   // two tiles to a table; a long hall gets them end to end
+            const e = Math.min(b, s + 1), n = e - s + 1, mid = (s + e + 1) / 2, L = n / 2 - (n === 1 ? 0.12 : 0.03);
+            const cx = alongX ? r.x + mid : r.x + c + 0.5, cy = alongX ? r.y + c + 0.5 : r.y + mid;
+            const col = []; for (let q = -L + 0.15; q <= L - 0.1; q += 0.3) col.push([q, 0, 0.22]);
+            place('table', cx, cy, face, Object.assign({ len: L }, T.v && T.v.table), col);
+            for (const sd of [1, -1]) {
+              const bx = cx + (alongX ? 0 : sd * 0.33), by = cy + (alongX ? sd * 0.33 : 0);
+              const bc = []; for (let q = -L + 0.2; q <= L - 0.15; q += 0.3) bc.push([q, 0, 0.09]);
+              place('bench', bx, by, face + (sd > 0 ? 0 : Math.PI), Object.assign({ len: L - 0.06 }, T.v && T.v.bench), bc);
+            }
+            made = true; left--;
+            if (left <= 0) break;
+          }
+          a = b + 1;
+        }
+        if (made) used.push(c);
+      }
+    }
+    // an altar at the head of the room (the raised end of a hall) and rows of pews facing it, an aisle up the middle
+    function pews(r, T) {
+      const { alongX, A, C, at } = axes(r), mc = (C - 1) / 2 | 0;
+      const f0 = FB[at(0, mc)[1] * MW + at(0, mc)[0]], f1 = FB[at(A - 1, mc)[1] * MW + at(A - 1, mc)[0]];
+      const head = f0 > f1 ? 0 : f1 > f0 ? A - 1 : (rng() < 0.5 ? 0 : A - 1), dir = head === 0 ? 1 : -1;
+      const aw = head === 0 ? 0.33 : A - 0.33, ac = C / 2;
+      const wx = alongX ? r.x + aw : r.x + ac, wy = alongX ? r.y + ac : r.y + aw;
+      const face = alongX ? (dir > 0 ? 0 : Math.PI) : (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      if (flat(tileOf(wx, wy)) && !busy(wx, wy, 0.5)) {
+        place('altar', wx, wy, face, null, [[-0.2, 0, 0.18], [0.2, 0, 0.18]]);
+        for (const sd of [1, -1]) { const cx = wx + (alongX ? 0 : sd * 0.62), cy = wy + (alongX ? sd * 0.62 : 0); if (flat(tileOf(cx, cy))) addProp('candles', cx, cy, 0); }
+        for (const sd of [1, -1]) { const cx = wx + (alongX ? -dir * 0.14 : sd * 0.42), cy = wy + (alongX ? sd * 0.42 : -dir * 0.14); if (rng() < 0.7) place('banner', alongX ? (head === 0 ? r.x + 0.03 : r.x + r.w - 0.03) : cx, alongX ? cy : (head === 0 ? r.y + 0.03 : r.y + r.h - 0.03), face, null, null, { h: ceilAt(wx, wy) - floorAt(wx, wy) }); }
+      }
+      const pf = face + Math.PI;   // a pew's back is away from the altar
+      for (let k = 2; k <= A - 2; k++) {
+        const a = head === 0 ? k : A - 1 - k;
+        for (const side of [-1, 1]) {
+          const c0 = side < 0 ? 1 : C / 2 + 0.5, c1 = side < 0 ? C / 2 - 0.5 : C - 1, L = Math.min(0.45, (c1 - c0) / 2 - 0.05);
+          if (L < 0.2) continue;
+          const cm = (c0 + c1) / 2, px = alongX ? r.x + a + 0.5 : r.x + cm, py = alongX ? r.y + cm : r.y + a + 0.5;
+          const ends = [-L, 0, L].map(q => tileOf(px + (alongX ? 0 : q), py + (alongX ? q : 0)));
+          if (ends.some(i => !flat(i) || FB[i] !== FB[ends[1]]) || busy(px, py, 0.45)) continue;
+          place('bench', px, py, pf, { len: L, back: 1, dark: 1 }, [[-L * 0.6, 0, 0.12], [L * 0.6, 0, 0.12]]);
+        }
+      }
+    }
+    // a working centrepiece and what goes with it: an anvil, a cook's table and cauldron, coin heaps
+    function centrePieces(r, T) {
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2, i0 = tileOf(cx, cy);
+      for (const kind of T.centre) {
+        if (ban[kind]) continue;
+        for (let t = 0; t < 24; t++) {
+          const a = t * 2.4 + rng() * 0.5, d = t ? 0.45 + t * 0.06 : 0, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+          if (x < r.x + 1.4 || x > r.x + r.w - 1.4 || y < r.y + 1.4 || y > r.y + r.h - 1.4) continue;
+          const tbl = kind === 'table', rr = tbl ? 0.65 : kind === 'cauldron' || kind === 'chest' ? 0.5 : 0.42, i = tileOf(x, y);
+          if (!flat(i) || FB[i] !== FB[i0] || busy(x, y, rr)) continue;
+          const face = tbl ? (rng() < 0.5 ? 0 : Math.PI / 2) : rng() * 6.3;
+          if (tbl && [-0.42, 0.42].some(q => { const j = tileOf(x + Math.sin(face) * q, y - Math.cos(face) * q); return !flat(j) || FB[j] !== FB[i0]; })) continue;
+          place(kind, x, y, face, Object.assign(tbl ? { len: 0.38 } : {}, vOf(T, kind)), tbl ? [[-0.2, 0, 0.2], [0.2, 0, 0.2]] : kind === 'cauldron' ? [[0, 0, 0.2]] : kind === 'anvil' ? [[0, 0, 0.14]] : kind === 'armorstand' ? [[0, 0, 0.12]] : null);
+          break;
+        }
+      }
     }
   }
   // ---------- Looting ----------
@@ -326,29 +504,33 @@ const Dungeon = (() => {
     }
   }
   function giveLoot(p) {
-    const L = p.loot, R = Math.random, chest = p.kind === 'chest', B = BIOME_LOOT[biome.key] || BIOME_LOOT.crypt;
+    const L = p.loot, R = Math.random, chest = p.kind === 'chest', B0 = BIOME_LOOT[biome.key] || BIOME_LOOT.crypt, RL = (RT[p.rt] && RT[p.rt].loot) || {};
+    // the depth decides the kind of arrow, the room what is likely inside: an armoury's ammunition, a kitchen's tonics
+    const B = Object.assign({}, B0, { gold: B0.gold * (RL.gold || 1), potion: B0.potion * (RL.potion || 1), ammo: B0.ammo * (RL.ammo || 1) });
+    const quiv = p.kind === 'quiver', hoard = p.kind === 'coins' || p.kind === 'altar';
     // things tumble out toward you
     const ox = P.x - p.x, oy = P.y - p.y, od = Math.hypot(ox, oy) || 1, at = (k) => ({ x: p.x + ox / od * (0.36 + k * 0.05) + (R() - 0.5) * 0.25, y: p.y + oy / od * (0.36 + k * 0.05) + (R() - 0.5) * 0.25, t: R() * 6 });
     if (R() < L.empty) { floaters.push({ x: p.x, y: p.y, z: 0.4, text: 'Empty', color: '#a8a090', t: 0 }); return; }
     let n = 0;
-    if (chest || R() < 0.75) pickups.push(Object.assign({ type: 'gold', amount: Math.max(1, Math.round((2 + level * 1.4) * L.gold * B.gold * (0.5 + R()))) }, at(n++)));
-    if (R() < Math.min(0.9, (chest ? 0.6 : p.kind === 'sarcophagus' ? 0.3 : 0.1) * B.potion)) pickups.push(Object.assign({ type: 'potion', amount: 10 }, at(n++)));
+    if (!quiv && (chest || hoard || R() < 0.75)) pickups.push(Object.assign({ type: 'gold', amount: Math.max(1, Math.round((2 + level * 1.4) * L.gold * B.gold * (0.5 + R()))) }, at(n++)));
+    if (!quiv && p.kind !== 'coins' && R() < Math.min(0.9, (chest ? 0.6 : p.kind === 'sarcophagus' || p.kind === 'altar' ? 0.3 : 0.1) * B.potion)) pickups.push(Object.assign({ type: 'potion', amount: 10 }, at(n++)));
     const r = Gear.ranged();
-    if (r && R() < Math.min(0.9, (chest ? 0.7 : 0.16) * B.ammo)) {
+    if (r && !hoard && (quiv || R() < Math.min(0.9, (chest ? 0.7 : 0.16) * B.ammo))) {
       // the depth's own kind now and then (a chest more often), plain otherwise
       const special = R() < (chest ? 0.6 : 0.3), k = r.ammo === 'bolt' ? (special ? B.bolt : 'ironbolt') : (special ? B.arrow : 'iron');
-      const c = Math.max(2, Math.round(((chest ? 8 : 3) + (R() * 5 | 0)) * (Gear.AMMO[k].pack < 12 ? 0.6 : 1))), pl = Game.player;
+      const c = Math.max(2, Math.round(((chest || quiv ? 8 : 3) + (R() * 5 | 0)) * (Gear.AMMO[k].pack < 12 ? 0.6 : 1))), pl = Game.player;
       pl.ammo[k] = (pl.ammo[k] || 0) + c; if (!pl.ammoSel) pl.ammoSel = k;
       floaters.push({ x: p.x, y: p.y, z: 0.5, text: `+${c} ${Gear.AMMO[k].name}`, color: '#d8d0b8', t: 0 });
       n++;
     }
     if (chest && R() < 0.5) pickups.push(Object.assign({ type: 'gold', amount: Math.round((4 + level * 2) * (0.5 + R())) }, at(n++)));
+    if (quiv && !r && R() < 0.5) pickups.push(Object.assign({ type: 'gold', amount: Math.max(1, Math.round(1 + level * 0.5)) }, at(n++)));
     if (!n) floaters.push({ x: p.x, y: p.y, z: 0.4, text: 'Empty', color: '#a8a090', t: 0 });
   }
   // solid props shove things out of themselves (each prop is one or more circles)
   function pushProps(o, r) {
     for (const p of props) {
-      if (!p.col || Math.abs(o.x - p.x) > 1 || Math.abs(o.y - p.y) > 1) continue;
+      if (!p.col || Math.abs(o.x - p.x) > 1.6 || Math.abs(o.y - p.y) > 1.6) continue;
       for (const [cx, cy, cr] of p.col) {
         const ax = p.x + cx, ay = p.y + cy, dx = o.x - ax, dy = o.y - ay, d = Math.hypot(dx, dy) || 0.001, m = cr + r;
         if (d < m) tryMove(o, ax + dx / d * m, ay + dy / d * m, r);
@@ -846,7 +1028,10 @@ const Dungeon = (() => {
       const dx = P.x - t.x, dy = P.y - t.y, dd = Math.hypot(dx, dy) || 0.001, m = t.solid + 0.22;
       if (dd < m) tryMove(P, t.x + dx / dd * m, t.y + dy / dd * m, 0.22);
     }
-    if (mode !== 'town') { pushProps(P, 0.2); findLoot(); updateLoot(dt); }
+    if (mode !== 'town') {
+      pushProps(P, 0.2); findLoot(); updateLoot(dt);
+      for (const r of rooms) if (r.type && !r.seen && P.x >= r.x + 0.3 && P.x < r.x + r.w - 0.3 && P.y >= r.y + 0.3 && P.y < r.y + r.h - 0.3) { r.seen = true; if (RT[r.type].name) Game.toast(RT[r.type].name); }
+    }
     P.ez += (P.z + 0.5 - P.ez) * Math.min(1, dt * 11);    // eye glides up and down steps
     if (mode === 'town') {
       if (input.pressed.KeyE && canUse()) { if (lookThing) Town.interact(lookThing); else Game.leaveTown(); return; }
@@ -929,7 +1114,7 @@ const Dungeon = (() => {
     for (const p of props) {
       const dx = p.x - P.x, dy = p.y - P.y, dep = dirX * dx + dirY * dy;
       if (dep < -0.7 || dx * dx + dy * dy > 100 || (dep > 0.6 && Math.abs(dirX * dy - dirY * dx) > dep * FOV + 0.7)) continue;
-      items.push({ kind: p.kind, tint: p.tint || null, x: p.x, y: p.y, z0: p.z, z: p.z, s: 1, face: p.face, st: { t: time, seed: p.seed, h: p.h, dead: 0, open: p.loot ? p.open : null, dress: p.dress }, flash: false, minFog: 0, dep, cache: p.open > 0 && p.open < 1 ? null : p.cache });
+      items.push({ kind: p.kind, tint: p.tint || null, x: p.x, y: p.y, z0: p.z, z: p.z, s: 1, face: p.face, st: { t: time, seed: p.seed, h: p.h, dead: 0, open: p.loot ? p.open : null, dress: p.dress, v: p.v }, flash: false, minFog: 0, dep, cache: p.open > 0 && p.open < 1 ? null : p.cache });
     }
     items.sort((a, b) => b.dep - a.dep);
     Models.draw(items, { W, H, horizon, px, dbuf, ox: P.x, oy: P.y, oz: P.ez, dirX, dirY, plX, plY, FOV, fogF, flick, tint: TINT });
