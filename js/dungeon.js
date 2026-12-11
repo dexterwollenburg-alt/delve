@@ -172,11 +172,16 @@ const Dungeon = (() => {
 
   // ---------- Furnishing: 3D props (models.js) along the walls, scattered on floors and cobwebs in corners ----------
   const DECOR = {
-    crypt:   { wall: { sarcophagus: 2, urn: 4, candles: 3, barrel: 2, crate: 2, sack: 1, rubble: 1 }, floor: { bones: 4, rubble: 1, candles: 1 }, store: { urn: 3, crate: 2, barrel: 1, sack: 1 }, web: 0.55 },
-    cistern: { wall: { barrel: 4, crate: 4, sack: 3, kelp: 2, rubble: 1 }, floor: { bones: 1, kelp: 2, rubble: 1 }, store: { barrel: 3, crate: 3, sack: 2 }, web: 0.3 },
-    fungal:  { wall: { mushrooms: 5, sack: 3, crate: 2, barrel: 1, rubble: 2, bones: 1 }, floor: { mushrooms: 3, bones: 2, rubble: 1 }, store: { sack: 3, crate: 2, barrel: 1 }, web: 0.15 },
-    cinder:  { wall: { embers: 3, cage: 2, barrel: 2, crate: 3, sack: 1, rubble: 1 }, floor: { bones: 3, embers: 1, rubble: 1 }, store: { crate: 3, barrel: 2, sack: 1 }, web: 0 },
-    frost:   { wall: { crystals: 4, urn: 3, sarcophagus: 1, crate: 2, barrel: 1, rubble: 1, bones: 1 }, floor: { bones: 2, crystals: 1, rubble: 1 }, store: { urn: 2, crate: 3, barrel: 2, sack: 1 }, web: 0.25 },
+    // the crypt is a burial place: coffins, funeral urns and candles, a reliquary chest, no stores of food
+    crypt:   { wall: { sarcophagus: 3, urn: 6, candles: 4, rubble: 1, bones: 1 }, floor: { bones: 4, rubble: 1, candles: 1 }, store: { urn: 5, candles: 2 }, heap: { sarcophagus: 1 }, web: 0.55 },
+    // the cistern: a flooded store-house, barrels and crates washed in, weed hanging off them
+    cistern: { wall: { barrel: 4, crate: 4, kelp: 3, sack: 1, rubble: 1 }, floor: { bones: 1, kelp: 3, rubble: 1 }, store: { barrel: 3, crate: 3 }, web: 0.3 },
+    // the fungal hollows: foragers' sacks and a few crates, all of it overgrown
+    fungal:  { wall: { mushrooms: 6, sack: 4, crate: 1, rubble: 2, bones: 1 }, floor: { mushrooms: 3, bones: 2, rubble: 1 }, store: { sack: 4, crate: 1 }, web: 0.15 },
+    // the cinder deeps: a forge-works, iron-bound crates and barrels, cages, scorched by the heat
+    cinder:  { wall: { embers: 3, cage: 2, crate: 3, barrel: 2, rubble: 1 }, floor: { bones: 3, embers: 1, rubble: 1 }, store: { crate: 3, barrel: 2 }, web: 0 },
+    // the frost vaults: sealed vaults of urns and coffins, a few supply crates, all rimed with ice
+    frost:   { wall: { crystals: 4, urn: 4, sarcophagus: 2, crate: 1, rubble: 1, bones: 1 }, floor: { bones: 2, crystals: 1, rubble: 1 }, store: { urn: 3, crate: 2 }, heap: { sarcophagus: 1, urn: 1 }, web: 0.25 },
   };
   // things you can search: how long the lid takes, the prompt, the chance it is empty and how rich it is
   const LOOT = {
@@ -187,6 +192,17 @@ const Dungeon = (() => {
     sarcophagus: { dur: 1.3, say: 'Push the coffin lid', empty: 0.15, gold: 2.5 },
     chest:       { dur: 0.9, say: 'Open the chest', empty: 0, gold: 5 },
   };
+  // how each depth weathers what lies in it (models.js dress()) and tints its wood and clay
+  const DRESS = { cistern: 'kelp', fungal: 'sprout', cinder: 'soot', frost: 'rime' };
+  const WOOD_TINT = { crypt: [0.85, 0.8, 0.75], cistern: [0.72, 0.84, 0.82], fungal: [0.9, 0.82, 0.88], cinder: [0.62, 0.52, 0.48], frost: [0.84, 0.94, 1.12] };
+  // what turns up in them, by depth: a share of gold, potions and ammunition, and which arrows / bolts
+  const BIOME_LOOT = {
+    crypt:   { gold: 1.3, potion: 0.8, ammo: 0.7, arrow: 'broad', bolt: 'steelbolt' },   // grave goods and old soldiers' kit
+    cistern: { gold: 0.8, potion: 1, ammo: 2, arrow: 'iron', bolt: 'ironbolt' },        // a guard store washed down
+    fungal:  { gold: 0.7, potion: 2.5, ammo: 0.8, arrow: 'iron', bolt: 'ironbolt' },    // foragers' tonics
+    cinder:  { gold: 1, potion: 1, ammo: 1.3, arrow: 'fire', bolt: 'firebolt' },        // the forge's own stock
+    frost:   { gold: 1.2, potion: 1, ammo: 1.2, arrow: 'frost', bolt: 'steelbolt' },
+  };
   const SOLID = { chest: 0.21, barrel: 0.17, crate: 0.19, sack: 0.15, urn: 0.12, cage: 0.27, mushrooms: 0.12, embers: 0.12, crystals: 0.11, brazier: 0.17 };
   const STONE_TINT = { crypt: [1, 0.95, 0.86], cistern: [0.82, 0.94, 1], fungal: [0.95, 0.82, 1], cinder: [0.72, 0.62, 0.6], frost: [0.9, 1, 1.15] };
   const STONY = { sarcophagus: 1, rubble: 1 };
@@ -195,7 +211,7 @@ const Dungeon = (() => {
   function addProp(kind, x, y, face, extra) {
     const p = Object.assign({ kind, x, y, face, seed: rng(), z: floorAt(x, y), cache: {}, col: SOLID[kind] ? [[0, 0, SOLID[kind]]] : null }, extra);
     if (STONY[kind]) p.tint = STONE_TINT[biome.key];
-    if (LOOT[kind]) { p.loot = LOOT[kind]; p.open = 0; }
+    if (LOOT[kind]) { p.loot = LOOT[kind]; p.open = 0; p.dress = DRESS[biome.key] || null; if (!STONY[kind]) p.tint = WOOD_TINT[biome.key]; }
     props.push(p); return p;
   }
   function decorate() {
@@ -263,6 +279,13 @@ const Dungeon = (() => {
       for (let n = r.w >= 6 && r.h >= 6 ? 1 + (r.w * r.h > 60 ? 1 : 0) : 0; n > 0; n--) {
         const cx = r.x + 2 + rng() * (r.w - 4), cy = r.y + 2 + rng() * (r.h - 4);
         if (busy(cx, cy, 0.9)) continue;
+        if (D.heap) {   // a burial chamber: one coffin out in the middle, candles at its foot
+          const k = weighted(D.heap), a = rng() < 0.5 ? 0 : Math.PI / 2;
+          if (!flat(tileOf(cx, cy)) || solidAt(cx, cy, 0.5)) continue;
+          addProp(k, cx, cy, a, k === 'sarcophagus' ? { col: [[-Math.sin(a) * 0.24, Math.cos(a) * 0.24, 0.19], [Math.sin(a) * 0.24, -Math.cos(a) * 0.24, 0.19], [0, 0, 0.19]] } : null);
+          if (biome.key === 'crypt') for (const sd of [1, -1]) addProp('candles', cx + Math.cos(a) * 0.32 * sd - Math.sin(a) * 0.45, cy + Math.sin(a) * 0.32 * sd + Math.cos(a) * 0.45, 0);
+          continue;
+        }
         for (let j = 0, m = 3 + (rng() * 3 | 0); j < m; j++) {
           const a = j / m * 6.28 + rng() * 0.6, d = j ? 0.36 + rng() * 0.1 : 0, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
           if (!flat(tileOf(x, y)) || solidAt(x, y, 0.18) || busy(x, y, 0.32)) continue;
@@ -303,16 +326,18 @@ const Dungeon = (() => {
     }
   }
   function giveLoot(p) {
-    const L = p.loot, R = Math.random, chest = p.kind === 'chest';
+    const L = p.loot, R = Math.random, chest = p.kind === 'chest', B = BIOME_LOOT[biome.key] || BIOME_LOOT.crypt;
     // things tumble out toward you
     const ox = P.x - p.x, oy = P.y - p.y, od = Math.hypot(ox, oy) || 1, at = (k) => ({ x: p.x + ox / od * (0.36 + k * 0.05) + (R() - 0.5) * 0.25, y: p.y + oy / od * (0.36 + k * 0.05) + (R() - 0.5) * 0.25, t: R() * 6 });
     if (R() < L.empty) { floaters.push({ x: p.x, y: p.y, z: 0.4, text: 'Empty', color: '#a8a090', t: 0 }); return; }
     let n = 0;
-    if (chest || R() < 0.75) pickups.push(Object.assign({ type: 'gold', amount: Math.max(1, Math.round((2 + level * 1.4) * L.gold * (0.5 + R()))) }, at(n++)));
-    if (R() < (chest ? 0.6 : p.kind === 'sarcophagus' ? 0.3 : 0.1)) pickups.push(Object.assign({ type: 'potion', amount: 10 }, at(n++)));
+    if (chest || R() < 0.75) pickups.push(Object.assign({ type: 'gold', amount: Math.max(1, Math.round((2 + level * 1.4) * L.gold * B.gold * (0.5 + R()))) }, at(n++)));
+    if (R() < Math.min(0.9, (chest ? 0.6 : p.kind === 'sarcophagus' ? 0.3 : 0.1) * B.potion)) pickups.push(Object.assign({ type: 'potion', amount: 10 }, at(n++)));
     const r = Gear.ranged();
-    if (r && R() < (chest ? 0.7 : 0.18)) {
-      const k = r.ammo === 'bolt' ? 'ironbolt' : 'iron', c = (chest ? 8 : 3) + (R() * 5 | 0), pl = Game.player;
+    if (r && R() < Math.min(0.9, (chest ? 0.7 : 0.16) * B.ammo)) {
+      // the depth's own kind now and then (a chest more often), plain otherwise
+      const special = R() < (chest ? 0.6 : 0.3), k = r.ammo === 'bolt' ? (special ? B.bolt : 'ironbolt') : (special ? B.arrow : 'iron');
+      const c = Math.max(2, Math.round(((chest ? 8 : 3) + (R() * 5 | 0)) * (Gear.AMMO[k].pack < 12 ? 0.6 : 1))), pl = Game.player;
       pl.ammo[k] = (pl.ammo[k] || 0) + c; if (!pl.ammoSel) pl.ammoSel = k;
       floaters.push({ x: p.x, y: p.y, z: 0.5, text: `+${c} ${Gear.AMMO[k].name}`, color: '#d8d0b8', t: 0 });
       n++;
@@ -904,7 +929,7 @@ const Dungeon = (() => {
     for (const p of props) {
       const dx = p.x - P.x, dy = p.y - P.y, dep = dirX * dx + dirY * dy;
       if (dep < -0.7 || dx * dx + dy * dy > 100 || (dep > 0.6 && Math.abs(dirX * dy - dirY * dx) > dep * FOV + 0.7)) continue;
-      items.push({ kind: p.kind, tint: p.tint || null, x: p.x, y: p.y, z0: p.z, z: p.z, s: 1, face: p.face, st: { t: time, seed: p.seed, h: p.h, dead: 0, open: p.loot ? p.open : null }, flash: false, minFog: 0, dep, cache: p.open > 0 && p.open < 1 ? null : p.cache });
+      items.push({ kind: p.kind, tint: p.tint || null, x: p.x, y: p.y, z0: p.z, z: p.z, s: 1, face: p.face, st: { t: time, seed: p.seed, h: p.h, dead: 0, open: p.loot ? p.open : null, dress: p.dress }, flash: false, minFog: 0, dep, cache: p.open > 0 && p.open < 1 ? null : p.cache });
     }
     items.sort((a, b) => b.dep - a.dep);
     Models.draw(items, { W, H, horizon, px, dbuf, ox: P.x, oy: P.y, oz: P.ez, dirX, dirY, plX, plY, FOV, fogF, flick, tint: TINT });

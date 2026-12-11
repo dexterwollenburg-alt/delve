@@ -919,7 +919,7 @@ const Models = (() => {
       M.tube([sub(c, mul(n, 0.012)), add(c, mul(n, 0.012))], [0.122, 0.122], 8, K.stave, { cap0: K.lid, cap1: K.lid });
     }
     hoop(M, [0, 0, 0.065], 0.152, SW.iron); hoop(M, [0, 0, 0.315], 0.153, SW.iron); hoop(M, [0, 0, 0.19], 0.166, SW.rust);
-    return { head: [0, 0, 0.38], hr: 0.1, fr: 0.18 };
+    return { head: [0, 0, 0.38], hr: 0.1, fr: 0.18, top: 0.38, rad: 0.128, belly: 0.166 };
   }
   function crate(st, M) {
     const K = RC.prop, R = rnd(st), s = 0.13 + R(1) * 0.04;
@@ -929,7 +929,7 @@ const Models = (() => {
       if (o > 0) M.box([0, 0, t + 0.002], I3, [s * 0.9, s * 0.9, 0.002], SW.dark);
       const a = k * 1.35, lift = sin(PI * min(1, o * 1.3)) * 0.07, c = [k * (s + 0.05), 0, (t + 0.014) * (1 - k) + s * 0.95 * k + lift];
       M.box(c, [[cos(a), 0, -sin(a)], [0, 1, 0], [sin(a), 0, cos(a)]], [s * 1.02, s * 1.02, 0.014], K.board);
-      return { head: [0, 0, 0.3], hr: 0.1, fr: s * 1.4 };
+      return { head: [0, 0, 0.3], hr: 0.1, fr: s * 1.4, top: t, box: [s, s] };
     }
     M.box([0, 0, s], rotZ((R(2) - 0.5) * 0.3), [s, s, s], K.board);
     if (R(3) < 0.4) { const s2 = s * 0.72; M.box([(R(4) - 0.5) * 0.05, (R(5) - 0.5) * 0.05, 2 * s + s2], rotZ(R(6) * 1.2 - 0.6), [s2, s2, s2], K.board); }
@@ -942,7 +942,7 @@ const Models = (() => {
       M.tube(zs.map((z, i) => [j(i), j(i + 3), z]), [[0.1, 0.09], [0.135 + k * 0.01, 0.125 + k * 0.01], [0.14 + k * 0.02, 0.13 + k * 0.02], [0.11 + k * 0.02, 0.1 + k * 0.02], [0.045 + k * 0.05, 0.04 + k * 0.05], [0.03 + k * 0.075, 0.03 + k * 0.07]], 6, K.cloth, { cap0: true, rot: R(4) });
       if (k > 0) M.tube([[j(5), j(8), zs[4] + 0.005], [j(5), j(8), zs[4] + 0.007]], [0.04 + k * 0.04, 0.04 + k * 0.04], 6, SW.dark, { cap1: true });
       if (k < 1) M.cone([0, 0, zs[5] - 0.01], [j(7), j(8), zs[5] + 0.06 * (1 - k)], 0.035, K.cloth, 5);
-      return { head: [0, 0, 0.3], hr: 0.1, fr: 0.16 };
+      return { head: [0, 0, 0.3], hr: 0.1, fr: 0.16, top: 0.2, rad: 0.12, belly: 0.145 };
     }
     for (let n = 0; n < (R(1) < 0.4 ? 2 : 1); n++) {
       const o = n ? [0.1 + R(2) * 0.08, -0.08, 0] : [0, 0, 0], s = n ? 0.8 : 1, j = k => (R(10 + k + n * 9) - 0.5) * 0.03;
@@ -963,7 +963,7 @@ const Models = (() => {
       M.tube([0, 0.02, 0.08, 0.16, 0.22, 0.25, 0.275].map(z => add(o, [0, 0, z * s])), [0.06, 0.082, 0.112, 0.1, 0.058, 0.05, 0.068].map(r => r * s), 8, K.clay, { cap0: true, rot: R(4 + n) });
       M.tube([add(o, [0, 0, 0.255 * s]), add(o, [0, 0, 0.256 * s])], [0.052 * s, 0.052 * s], 8, SW.dark, { cap1: true });
     }
-    return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13 };
+    return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13, top: 0.15, rad: 0.11 };
   }
   function sarcophagus(st, M) {
     const K = RC.prop, R = rnd(st), slid = st.open == null && R(1) < 0.3;
@@ -973,6 +973,7 @@ const Models = (() => {
       const k = ease(st.open);
       if (k > 0) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); skullAt(M, [0, 0.22, 0.2], PI / 2, 0.9); }
       M.box([k * 0.15, k * 0.1, 0.27 - k * 0.02], rotZ(k * 0.3), [0.19, 0.4, 0.03], K.carved);
+      return { head: [0, 0, 0.3], hr: 0.1, fr: 0.3, top: 0.24, box: [0.17, 0.38] };
     }
     else if (slid) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); M.box([0.07, 0.06, 0.27], rotZ(0.18), [0.19, 0.4, 0.03], K.carved); }
     else M.box([0, 0, 0.27], I3, [0.19, 0.4, 0.03], K.carved);
@@ -1081,7 +1082,38 @@ const Models = (() => {
     M.box(L(d, 0.04), ax, [w + 0.006, d + 0.006, 0.04], K.board);
     for (const x of [-w * 0.62, w * 0.62]) M.box(add(L(d, 0.04), [x, 0, 0]), ax, [0.016, d + 0.01, 0.043], SW.iron);
     M.box(L(2 * d + 0.008, 0.0), ax, [0.025, 0.006, 0.03], SW.gold);   // the hasp
-    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.22 };
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.22, top: h, box: [w, d] };
+  }
+  // what each depth does to the things left lying in it: kelp hanging off them in the cistern, shelf fungus
+  // sprouting in the hollows, smouldering embers in the cinder deeps, rime and icicles in the frost vaults
+  function dress(st, M, info) {
+    const K = RC.prop, R = rnd(st), top = info.top || 0.25, kind = st.dress;
+    const rim = (a, z, out = 0) => {   // a point on the outside of the footprint, at height z
+      if (info.box) { const [hx, hy] = info.box, c = cos(a), sn = sin(a), k = 1 / max(abs(c) / hx, abs(sn) / hy); return [c * (k + out), sn * (k + out), z]; }
+      const b = info.belly || info.rad || 0.12, r = (info.rad || 0.12) + (b - (info.rad || 0.12)) * sin(PI * clamp(z / top, 0, 1)) + out; return [cos(a) * r, sin(a) * r, z];
+    };
+    if (kind === 'rime') {
+      for (let i = 0, n = 6 + (R(201) * 4 | 0); i < n; i++) { const a = R(210 + i) * PI * 2, b = rim(a, top - 0.008, 0.004), L = 0.03 + R(220 + i) * 0.07; M.cone(b, add(b, [0, 0, -L]), 0.008 + L * 0.12, K.crystal, 4); }
+      for (let i = 0; i < 3; i++) { const a = R(230 + i) * PI * 2, b = rim(a, 0, 0.02); M.cone(b, add(b, [(R(240 + i) - 0.5) * 0.03, (R(250 + i) - 0.5) * 0.03, 0.05 + R(260 + i) * 0.07]), 0.018, K.crystal, 5); }
+    } else if (kind === 'sprout') {
+      for (let i = 0, n = 3 + (R(201) * 3 | 0); i < n; i++) {   // little caps round the foot
+        const a = R(210 + i) * PI * 2, b = rim(a, 0, 0.03), h = 0.06 + R(220 + i) * 0.09, cr = 0.035 + h * 0.45, tp = add(b, [0, 0, h]);
+        M.tube([b, tp], [0.008 + h * 0.08, 0.006 + h * 0.06], 5, K.mstem, {});
+        M.tube([add(tp, [0, 0, -0.006]), add(tp, [0, 0, cr * 0.3]), add(tp, [0, 0, cr * 0.45])], [cr, cr * 0.6, cr * 0.08], 6, K.mcap, { cap0: K.mgill });
+      }
+      for (let i = 0; i < 2; i++) {   // shelf fungus on the side
+        const a = R(230 + i) * PI * 2, z = top * (0.3 + R(240 + i) * 0.45), b = rim(a, z, -0.004), o = rim(a, z, 0.07), r = 0.04 + R(250 + i) * 0.025;
+        M.tube([add(b, [0, 0, -0.004]), add(o, [0, 0, 0.004])], [r * 0.7, r], 6, K.mcap, { cap1: K.mgill });
+      }
+    } else if (kind === 'kelp') {
+      for (let i = 0, n = 1 + (R(201) * 2 | 0); i < n; i++) {   // weed draped over the rim, hanging down the side
+        const a = R(210 + i) * PI * 2, w = 0.035 + R(220 + i) * 0.02, side = [-sin(a) * w, cos(a) * w, 0], rows = [];
+        for (let j = 0; j <= 4; j++) { const k = j / 4, c = rim(a, top * (1 - k * (0.5 + R(230 + i) * 0.4)), 0.006 + sin(k * 7 + i) * 0.006); rows.push([sub(c, side), add(c, side)]); }
+        M.sheet(rows, K.kelp);
+      }
+    } else if (kind === 'soot') {
+      for (let i = 0; i < 3; i++) M.gem(rim(R(210 + i) * PI * 2, 0.008, 0.03), 0.012 + R(220 + i) * 0.01, SW.ember);
+    }
   }
   const PROPS = { chest, barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
   function woodGrain(x, y, w, s, dark, light) { const g = fb(x * 3, y * 0.4, 0, 6, s), r = abs(sin((x + g * 6) * 1.7)); return mixC(dark, light, clamp(g * 0.9 + r * 0.25, 0, 1)); }
@@ -1324,7 +1356,7 @@ const Models = (() => {
       const st = it.st, T = texOf(texKey(it.kind));
       let M, info;
       if (it.cache && it.cache.M) { M = it.cache.M; info = it.cache.info; }
-      else { M = new Mesh(); info = make(st, M); if (it.cache && !info.live) { it.cache.M = M; it.cache.info = info; } }
+      else { M = new Mesh(); info = make(st, M); if (st.dress) dress(st, M, info); if (it.cache && !info.live) { it.cache.M = M; it.cache.info = info; } }
       if (it.crown) crown(M, info.head, info.hr);
       const dk = ease(st.dead || 0), th = info.own ? 0 : dk * PI / 2 * 0.95, ct = cos(th), stt = sin(th);
       noGlow = dk > 0.6; dark = 1 - 0.45 * dk; tint = it.tint; flash = it.flash; minFog = it.minFog || 0;

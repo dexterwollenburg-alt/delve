@@ -1,5 +1,5 @@
 {
-  "build": 26,
-  "date": "2026-12-11 00:49",
-  "note": "Lootable crates, barrels, sacks, urns, coffins and treasure chests; fuller rooms; free look up and down"
+  "build": 27,
+  "date": "2026-12-11 00:53",
+  "note": "Each depth gets its own lootables, weathering and loot"
 }
