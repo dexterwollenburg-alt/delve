@@ -24,7 +24,7 @@ const Dungeon = (() => {
 
   const DEFS = {
     slug:     { name: 'Mire Slug',    hp: 9,  dmg: [2, 4], speed: 1.15, reach: 0.95, windup: 0.6,  strike: 0.3, recover: 0.55, h: 0.42, stagger: 1.0, gold: [1, 4] },
-    skeleton: { name: 'Bone Rattler', hp: 15, dmg: [3, 6], speed: 1.55, reach: 1.05, windup: 0.5,  strike: 0.3, recover: 0.65, h: 0.78, stagger: 0.4, gold: [3, 8] },
+    skeleton: { name: 'Bone Rattler', hp: 15, dmg: [3, 6], speed: 1.55, reach: 1.05, windup: 0.5,  strike: 0.3, recover: 0.65, h: 0.68, stagger: 0.4, gold: [3, 8] },
     rat:      { name: 'Gnawer',       hp: 5,  dmg: [1, 3], speed: 2.1,  reach: 0.85, windup: 0.35, strike: 0.25, recover: 0.5, h: 0.5,  stagger: 1.0, gold: [1, 3] },
     bat:      { name: 'Gloom Bat',    hp: 4,  dmg: [1, 3], speed: 2.4,  reach: 0.9,  windup: 0.3,  strike: 0.25, recover: 0.7, h: 0.45, stagger: 1.0, gold: [1, 3], fly: 0.42 },
     husk:     { name: 'Drowned Husk', hp: 18, dmg: [4, 7], speed: 0.95, reach: 1.05, windup: 0.85, strike: 0.35, recover: 0.8, h: 0.84, stagger: 0.25, gold: [4, 9] },
@@ -135,12 +135,12 @@ const Dungeon = (() => {
     for (const r of rooms) {
       if (r.w < 4 || r.h < 4) continue;
       if (r.kind === 'arena') {
-        for (const [fx, fy] of [[0.6, 0.6], [r.w - 0.6, 0.6], [0.6, r.h - 0.6], [r.w - 0.6, r.h - 0.6], [0.6, r.h / 2], [r.w - 0.6, r.h / 2]]) props.push({ type: 'brazier', x: r.x + fx, y: r.y + fy, ph: rng() * 3 });
+        for (const [fx, fy] of [[0.6, 0.6], [r.w - 0.6, 0.6], [0.6, r.h - 0.6], [r.w - 0.6, r.h - 0.6], [0.6, r.h / 2], [r.w - 0.6, r.h / 2]]) addProp('brazier', r.x + fx, r.y + fy, rng() * 6);
         continue;
       }
       for (let k = 0; k < (r.kind === 'room' ? 1 : 3); k++) {
         const cx = rng() < 0.5 ? r.x + 0.6 : r.x + r.w - 0.6, cy = rng() < 0.5 ? r.y + 0.6 : r.y + r.h - 0.6;
-        if (map[tileOf(cx, cy)] === 0 && !props.some(p => Math.hypot(p.x - cx, p.y - cy) < 1)) props.push({ type: 'brazier', x: cx, y: cy, ph: rng() * 3 });
+        if (map[tileOf(cx, cy)] === 0 && !props.some(p => Math.hypot(p.x - cx, p.y - cy) < 1)) addProp('brazier', cx, cy, rng() * 6);
       }
     }
     if (isBossLevel(lvl) || isMiniLevel(lvl)) {
@@ -166,7 +166,92 @@ const Dungeon = (() => {
           { h: 0.07, z0: 1.05, z1: 1.11, side: wt.stone, top: wt.stone }] });
       enemies = enemies.filter(e => e.boss || Math.hypot(e.x - P.x, e.y - P.y) > 9);
     }
+    decorate();
     flowTile = -1;
+  }
+
+  // ---------- Furnishing: 3D props (models.js) along the walls, scattered on floors and cobwebs in corners ----------
+  const DECOR = {
+    crypt:   { wall: { sarcophagus: 2, urn: 3, candles: 3, barrel: 1, crate: 1, rubble: 1 }, floor: { bones: 4, rubble: 1, candles: 1 }, web: 0.55 },
+    cistern: { wall: { barrel: 3, crate: 3, sack: 2, kelp: 2, rubble: 1 }, floor: { bones: 1, kelp: 2, rubble: 1 }, web: 0.3 },
+    fungal:  { wall: { mushrooms: 5, rubble: 2, sack: 1, bones: 1 }, floor: { mushrooms: 3, bones: 2, rubble: 1 }, web: 0.15 },
+    cinder:  { wall: { embers: 3, cage: 2, barrel: 1, crate: 2, rubble: 1 }, floor: { bones: 3, embers: 1, rubble: 1 }, web: 0 },
+    frost:   { wall: { crystals: 4, urn: 2, sarcophagus: 1, rubble: 1, bones: 1 }, floor: { bones: 2, crystals: 1, rubble: 1 }, web: 0.25 },
+  };
+  const SOLID = { barrel: 0.17, crate: 0.19, sack: 0.15, urn: 0.12, cage: 0.27, mushrooms: 0.12, embers: 0.12, crystals: 0.11, brazier: 0.17 };
+  const STONE_TINT = { crypt: [1, 0.95, 0.86], cistern: [0.82, 0.94, 1], fungal: [0.95, 0.82, 1], cinder: [0.72, 0.62, 0.6], frost: [0.9, 1, 1.15] };
+  const STONY = { sarcophagus: 1, rubble: 1 };
+  const CLUSTER = { barrel: 1, crate: 1, sack: 1, urn: 1 };
+  function weighted(tab) { const e = Object.entries(tab), sum = e.reduce((a, r) => a + r[1], 0); let k = rng() * sum; for (const [t, w] of e) if ((k -= w) < 0) return t; return e[0][0]; }
+  function addProp(kind, x, y, face, extra) {
+    const p = Object.assign({ kind, x, y, face, seed: rng(), z: floorAt(x, y), cache: {}, col: SOLID[kind] ? [[0, 0, SOLID[kind]]] : null }, extra);
+    if (STONY[kind]) p.tint = STONE_TINT[biome.key];
+    props.push(p); return p;
+  }
+  function decorate() {
+    const D = DECOR[biome.key], inRoom = new Uint8Array(MW * MH);
+    const wallT = i => map[i] === 1 || map[i] === 4, door = i => map[i] === EXIT || map[i] === ENTRANCE;
+    const busy = (x, y, r) => props.some(p => Math.hypot(p.x - x, p.y - y) < r) || things.some(t => Math.hypot(t.x - x, t.y - y) < r + 0.5)
+      || enemies.some(e => Math.hypot(e.x - x, e.y - y) < 0.6) || Math.hypot(P.x - x, P.y - y) < 1.4;
+    const flat = i => map[i] === 0 && !FSX[i] && !FSY[i];
+    for (const r of rooms) {
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) inRoom[y * MW + x] = 1;
+      if (r.kind === 'arena') continue;
+      const spots = [], corners = [];
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+        const i = y * MW + x; if (!flat(i)) continue;
+        const ws = [];
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const n = i + dy * MW + dx; if (!wallT(n)) continue;
+          const q = -dy + dx * MW;   // one tile along the wall
+          if (!wallT(n + q) || !wallT(n - q) || door(i + q) || door(i - q)) continue;   // keep clear of doorways and corridor mouths
+          ws.push([dx, dy]); spots.push({ tx: x, ty: y, dx, dy });
+        }
+        const wx = ws.find(w => w[0]), wy = ws.find(w => w[1]);
+        if (wx && wy) corners.push({ x: x + 0.5 + wx[0] * 0.49, y: y + 0.5 + wy[1] * 0.49, ix: -wx[0], iy: -wy[1] });
+      }
+      let want = Math.round(spots.length * (r.kind === 'hall' ? 0.3 : 0.24) * (0.6 + rng() * 0.8));
+      for (let tries = 0; want > 0 && tries < 80; tries++) {
+        const sp = spots[(rng() * spots.length) | 0]; if (!sp) break;
+        const kind = weighted(D.wall), { dx, dy } = sp;
+        if (kind === 'sarcophagus') {
+          const x = sp.tx + 0.5 + dx * 0.27, y = sp.ty + 0.5 + dy * 0.27;
+          if (busy(x, y, 0.75)) continue;
+          addProp(kind, x, y, Math.atan2(dx, -dy), { col: [[-dy * 0.24, dx * 0.24, 0.19], [dy * 0.24, -dx * 0.24, 0.19], [0, 0, 0.19]] });
+          want--; continue;
+        }
+        const x = sp.tx + 0.5 + dx * 0.24, y = sp.ty + 0.5 + dy * 0.24;
+        if (busy(x, y, 0.55)) continue;
+        addProp(kind, x, y, Math.atan2(-dy, -dx) + (rng() - 0.5) * 0.9); want--;
+        if (CLUSTER[kind]) for (const sd of [1, -1]) {   // stores come in little groups
+          if (rng() < 0.45) continue;
+          const k2 = rng() < 0.6 ? kind : weighted(D.wall), x2 = x - dy * 0.4 * sd + dx * (rng() - 0.5) * 0.06, y2 = y + dx * 0.4 * sd + dy * (rng() - 0.5) * 0.06;
+          if (k2 === 'sarcophagus' || !flat(tileOf(x2, y2)) || solidAt(x2, y2, 0.15) || busy(x2, y2, 0.36)) continue;
+          addProp(k2, x2, y2, Math.atan2(-dy, -dx) + (rng() - 0.5) * 1.2);
+        }
+      }
+      for (let k = Math.round(r.w * r.h / 15 * (0.5 + rng())); k > 0; k--) {
+        const x = r.x + 0.6 + rng() * (r.w - 1.2), y = r.y + 0.6 + rng() * (r.h - 1.2);
+        if (!flat(tileOf(x, y)) || solidAt(x, y, 0.2) || busy(x, y, 0.6)) continue;
+        addProp(weighted(D.floor), x, y, rng() * 6.3);
+      }
+      for (const c of corners) if (rng() < D.web) addProp('web', c.x, c.y, c.ix === c.iy ? Math.atan2(0, c.ix) : Math.atan2(c.iy, 0), { h: ceilAt(c.x, c.y) - floorAt(c.x, c.y) });
+    }
+    // now and then something lies in a passage
+    for (let i = 0; i < MW * MH; i++) if (!inRoom[i] && flat(i) && reach[i] && rng() < 0.035) {
+      const x = (i % MW) + 0.5 + (rng() - 0.5) * 0.4, y = ((i / MW) | 0) + 0.5 + (rng() - 0.5) * 0.4;
+      if (!busy(x, y, 0.8)) addProp(rng() < 0.6 ? 'bones' : 'rubble', x, y, rng() * 6.3);
+    }
+  }
+  // solid props shove things out of themselves (each prop is one or more circles)
+  function pushProps(o, r) {
+    for (const p of props) {
+      if (!p.col || Math.abs(o.x - p.x) > 1 || Math.abs(o.y - p.y) > 1) continue;
+      for (const [cx, cy, cr] of p.col) {
+        const ax = p.x + cx, ay = p.y + cy, dx = o.x - ax, dy = o.y - ay, d = Math.hypot(dx, dy) || 0.001, m = cr + r;
+        if (d < m) tryMove(o, ax + dx / d * m, ay + dy / d * m, r);
+      }
+    }
   }
 
   function build(lvl) {
@@ -540,6 +625,7 @@ const Dungeon = (() => {
   }
 
   function updateEnemies(dt) {
+    for (const e of enemies) if (e.state !== 'dead' && !e.d.fly) pushProps(e, e.r * 0.8);
     const safe = things.some(t => t.kind === 'waystone' && Math.hypot(t.x - P.x, t.y - P.y) < 3.2);   // monsters won't come near a waystone
     for (const e of enemies) {
       if (e.state === 'dead') { e.deadT += dt; e.hurt = Math.max(0, e.hurt - dt); continue; }
@@ -655,6 +741,7 @@ const Dungeon = (() => {
       const dx = P.x - t.x, dy = P.y - t.y, dd = Math.hypot(dx, dy) || 0.001, m = t.solid + 0.22;
       if (dd < m) tryMove(P, t.x + dx / dd * m, t.y + dy / dd * m, 0.22);
     }
+    if (mode !== 'town') pushProps(P, 0.2);
     P.ez += (P.z + 0.5 - P.ez) * Math.min(1, dt * 11);    // eye glides up and down steps
     if (mode === 'town') {
       if (input.pressed.KeyE && canUse()) { if (lookThing) Town.interact(lookThing); else Game.leaveTown(); return; }
@@ -733,6 +820,11 @@ const Dungeon = (() => {
       if (dep < -1.5 || dx * dx + dy * dy > 110) continue;
       const V = Models.variant(e.art || e.type), fly = e.d.fly && e.state !== 'dead' ? e.d.fly + Math.sin(time * 4 + e.anim) * 0.04 : 0;
       items.push({ e, kind: V.base, tint: V.tint, crown: V.crown, x: e.x, y: e.y, z0: e.z, z: e.z + fly, s: e.d.h, face: e.face, st: poseOf(e), flash: e.hurt > 0.06, minFog: e.boss ? 0.45 : 0, dep });
+    }
+    for (const p of props) {
+      const dx = p.x - P.x, dy = p.y - P.y, dep = dirX * dx + dirY * dy;
+      if (dep < -0.7 || dx * dx + dy * dy > 100 || (dep > 0.6 && Math.abs(dirX * dy - dirY * dx) > dep * FOV + 0.7)) continue;
+      items.push({ kind: p.kind, tint: p.tint || null, x: p.x, y: p.y, z0: p.z, z: p.z, s: 1, face: p.face, st: { t: time, seed: p.seed, h: p.h, dead: 0 }, flash: false, minFog: 0, dep, cache: p.cache });
     }
     items.sort((a, b) => b.dep - a.dep);
     Models.draw(items, { W, H, horizon, px, dbuf, ox: P.x, oy: P.y, oz: P.ez, dirX, dirY, plX, plY, FOV, fogF, flick, tint: TINT });
@@ -975,7 +1067,6 @@ const Dungeon = (() => {
     const list = [];
     for (const b of bolts) { const h = b.mine ? 0.16 : 0.3; list.push({ x: b.x, y: b.y, f: Art.bolt[b.kind][Math.floor(time * 12) & 1], h, z: 0, az: b.z - h / 2, bright: true }); }
     for (const e of enemies) if (e.state !== 'dead' && (e.burn > 0 || e.chill > 0)) list.push({ x: e.x - dirX * (e.r + 0.08), y: e.y - dirY * (e.r + 0.08), f: Art.bolt[e.burn > 0 ? 'fire' : 'ice'][Math.floor(time * 10) & 1], h: 0.2, z: 0, az: e.z + (e.d.fly || 0) + e.d.h * 0.78, bright: true });
-    for (const p of props) list.push({ x: p.x, y: p.y, f: Art.brazier[(Math.floor(time * 9 + p.ph) % 3 + 3) % 3], h: 0.55, z: 0 });
     for (const p of pickups) list.push({ x: p.x, y: p.y, f: p.type === 'gold' ? Art.gold : Art.potion, h: 0.2, z: 0.03 + Math.abs(Math.sin(p.t * 3)) * 0.05 });
     for (const t of things) list.push({ x: t.x, y: t.y, f: t.frame(time), h: t.h, z: 0, ref: t, talk: !!t.prompt, bright: !!t.bright });
     for (const s of list) { const dx = s.x - posX, dy = s.y - posY; s.depth = dirX * dx + dirY * dy; s.tx = (dirX * dy - dirY * dx) / FOV; s.fz = town ? 0 : s.az != null ? s.az : floorAt(s.x, s.y); }
@@ -1275,5 +1366,5 @@ const Dungeon = (() => {
     return !!lookThing || (lookDist < 1.5 && (lookType === EXIT || lookType === ENTRANCE));
   }
 
-  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _things: () => things, _make: (t, x, y, s) => makeEnemy(t, x, y, s), _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
+  return { resize, start, startTown, update, render, canUse, tick(dt) { time += dt; }, get mode() { return mode; }, get look() { return lookThing; }, get level() { return level; }, cardFor, isWayLevel, biomeName: n => biomeOf(n).name, guardianName: n => biomeOf(n)[n % 10 === 0 ? 'boss' : 'mini'].name, _P: P, _sw: sw, _rb: rb, _defs: DEFS, _enemies: () => enemies, _things: () => things, _props: () => props, _make: (t, x, y, s) => makeEnemy(t, x, y, s), _map: () => ({ map, MW, MH, FB, CB, FSX, FSY, CSX, CSY, genTries, genWhy, rooms }), _build: l => { rng = mulberry32((Math.random() * 1e9) | 0); return build(l); } };
 })();

@@ -849,73 +849,141 @@ const Art = (() => {
     if (ly === 1) k += 0.12; if (lx === 1) k += 0.06; if (ly === 31) k -= 0.15; if (lx === 31) k -= 0.1;
     return [base[0] * k, base[1] * k, base[2] * k];
   };
-  function biomeSet(wall, accent, floor, ceil) { return { wall, accent, floor, ceil, exit, entrance }; }
-  const biomes = {
-    crypt: biomeSet(wall, moss, floor, ceil),
-    cistern: biomeSet(
-      gen((x, y) => brickColor(x, y, 101, [74, 88, 96], [22, 28, 32])),
-      gen((x, y) => {
-        let c = brickColor(x, y, 102, [74, 88, 96], [22, 28, 32]);
-        const len = 18 + hash2(x >> 1, 1, 103) * 46;
-        if (hash2(x >> 1, 0, 104) > 0.45 && y < len) c = mix(c, [36, 82, 74], (1 - y / len) * 0.65);
-        const m = vnoise(x, y, 8, 105) * 0.5 + (y / 64) * 0.8 - 0.75;
-        if (m > 0) c = mix(c, [40 + hash2(x, y, 106) * 20, 96, 84], Math.min(1, m * 5));
+  // ---------- Biome surfaces, painted like the monster textures ----------
+  // Hand-laid stone: irregular courses of blocks with chipped edges, a lit top bevel and a shadowed foot, crumbly
+  // mortar, pitting, hairline cracks, then the biome's own wear (moss, water marks, rime, soot, fungus) on top.
+  // Every texture is finished to 15-bit colour with an ordered dither (PSX style), like the 3D models.
+  const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  function psx(t) {
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+      const i = y * T + x, c = t[i], o = (BAY[(y & 3) * 4 + (x & 3)] / 16 - 0.47) * 8, q = v => Math.max(0, Math.min(255, Math.round((v + o) / 8) * 8));
+      t[i] = rgb(q(c & 255), q((c >> 8) & 255), q((c >> 16) & 255));
+    }
+    return t;
+  }
+  // courses of blocks: rows of the given heights (summing to 64), each cut into blocks wmin..wmax wide, wrapping
+  function courses(seed, rowsH, wmin, wmax) {
+    const L = []; let y = 0;
+    rowsH.forEach((h, r) => {
+      const cuts = [], start = Math.floor(hash2(r, 0, seed) * 64); let x = start, k = 0;
+      for (;;) { cuts.push(x % 64); const w = wmin + Math.floor(hash2(r, ++k, seed) * (wmax - wmin + 1)); if (x + w > start + 64 - wmin) break; x += w; }
+      cuts.sort((a, b) => a - b); L.push({ y0: y, h, cuts }); y += h;
+    });
+    return L;
+  }
+  function blockAt(L, x, y) {
+    let r = 0; while (r < L.length - 1 && y >= L[r].y0 + L[r].h) r++;
+    const R = L[r], c = R.cuts; let j = -1;
+    for (let k = 0; k < c.length; k++) if (c[k] <= x) j = k;
+    const x0 = j < 0 ? c[c.length - 1] - 64 : c[j], jj = j < 0 ? c.length - 1 : j, x1 = jj + 1 < c.length ? c[jj + 1] : c[0] + 64;
+    return { id: r * 31 + jj, lx: x - x0, ly: y - R.y0, bw: x1 - x0, bh: R.h };
+  }
+  // o: { bevel, grime, crack, chip }
+  function stone(x, y, L, seed, base, mortar, o = {}) {
+    const b = blockAt(L, x, y), dl = b.lx, dr = b.bw - 1 - b.lx, dt = b.ly, db = b.bh - 1 - b.ly;
+    const chip = vnoise(x, y, 4, seed + 5) > (o.chip || 0.72) ? 1 : 0, d = Math.min(dl, dr, dt, db);
+    if (d < 1 + chip) { const k = 0.65 + vnoise(x, y, 4, seed + 6) * 0.5 + hash2(x, y, seed + 7) * 0.15; return { m: 1, c: [mortar[0] * k, mortar[1] * k, mortar[2] * k], b }; }
+    let k = 0.84 + hash2(b.id, 1, seed) * 0.26;
+    k *= 0.8 + vnoise(x, y, 16, seed + 1) * 0.22 + vnoise(x, y, 8, seed + 2) * 0.14 + vnoise(x, y, 4, seed + 3) * 0.08;
+    k += (hash2(x, y, seed + 8) - 0.5) * 0.07;
+    if (hash2(x, y, seed + 9) > 0.95) k *= 0.8;                                           // pitting
+    const bev = o.bevel == null ? 1 : o.bevel;
+    if (dt <= 1 + chip) k *= 1 + 0.2 * bev; else if (dl <= 1 + chip) k *= 1 + 0.08 * bev;
+    if (db <= 1 + chip) k *= 1 - 0.3 * bev; else if (dr <= 1) k *= 1 - 0.14 * bev;
+    if (hash2(b.id, 2, seed) > (o.crack || 0.55) && Math.abs(vnoise(x + b.id * 13, y, 8, seed + 10) - 0.5) < 0.022) k *= 0.5;   // cracks
+    const hue = (hash2(b.id, 3, seed) - 0.5) * 0.1;
+    return { m: 0, c: [base[0] * k * (1 + hue), base[1] * k, base[2] * k * (1 - hue)], b, edge: d, dt, db };
+  }
+  const tex = fn => psx(gen(fn));
+  const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+  const W1 = courses(501, [14, 17, 15, 18], 15, 30), W2 = courses(502, [16, 16, 16, 16], 24, 32), W3 = courses(503, [20, 22, 22], 18, 36);
+  const FL = courses(511, [21, 21, 22], 18, 34), FL2 = courses(512, [32, 32], 26, 40), CE = courses(521, [30, 34], 28, 44);
+  // the stone of each biome, then its accent wall (the same stone, more worn)
+  const SURF = {
+    crypt: {
+      wall: (x, y) => stone(x, y, W1, 601, [108, 98, 86], [40, 35, 30]).c,
+      accent: (x, y) => {
+        const s = stone(x, y, W1, 601, [108, 98, 86], [40, 35, 30]);
+        const m = vnoise(x, y, 16, 602) * 0.55 + vnoise(x, y, 4, 603) * 0.25 + (y / 64) * 0.5 - 0.5 + (s.m ? 0.18 : 0);
+        const hang = hash2(x >> 1, 0, 604) > 0.62 && y < 8 + hash2(x >> 1, 1, 604) * 26;        // strands hanging over the top
+        if (m > 0 || hang) { const g = 0.7 + hash2(x, y, 605) * 0.5; return mix(s.c, [52 * g, 92 * g, 40 * g], hang ? 0.85 : Math.min(1, m * 3.2)); }
+        return s.c;
+      },
+      floor: (x, y) => { const s = stone(x, y, FL, 611, [82, 76, 66], [26, 24, 20], { bevel: 0.4 }); if (s.m && vnoise(x, y, 8, 612) > 0.55) return mix(s.c, [46, 66, 34], 0.7); return s.c; },
+      ceil: (x, y) => stone(x, y, CE, 621, [60, 54, 48], [22, 20, 18], { bevel: 0.6 }).c,
+    },
+    cistern: {
+      wall: (x, y) => { const s = stone(x, y, W2, 631, [78, 92, 100], [24, 30, 34]); return y > 40 ? shade(mix(s.c, [52, 76, 70], 0.3), 0.85) : s.c; },
+      accent: (x, y) => {
+        let c = stone(x, y, W2, 631, [78, 92, 100], [24, 30, 34]).c;
+        const len = 14 + hash2(x >> 1, 1, 632) * 50;
+        if (hash2(x >> 1, 0, 633) > 0.5 && y < len) c = mix(c, [34, 78, 70], (1 - y / len) * 0.7);          // drip streaks
+        const m = vnoise(x, y, 8, 634) * 0.5 + (y / 64) * 0.9 - 0.7;
+        if (m > 0) c = mix(c, [44 + hash2(x, y, 635) * 18, 98, 82], Math.min(1, m * 5));                   // slime at the foot
+        if (y === 38 || y === 39) c = shade(c, 0.7);                                                       // the old water line
         return c;
-      }),
-      gen((x, y) => {
-        const c = slabs(x, y, 107, [62, 70, 76], [16, 20, 24]);
-        const w = vnoise(x, y, 16, 108);
-        return w > 0.6 ? mix(c, [26, 38, 48], Math.min(1, (w - 0.6) * 12)).map((v, i) => v + (hash2(x, y, 109) > 0.97 ? 60 : 0)) : c;
-      }),
-      gen((x, y) => { const k = 0.6 + vnoise(x, y, 16, 110) * 0.4 + hash2(x, y, 111) * 0.08; return hash2(x, y, 112) > 0.985 ? [120, 150, 160] : [40 * k, 48 * k, 54 * k]; })),
-    fungal: biomeSet(
-      gen((x, y) => rock(x, y, 121, [106, 88, 106])),
-      paint(gen((x, y) => rock(x, y, 122, [98, 82, 100])), p => {
-        for (let i = 0; i < 7; i++) {
-          const x = 4 + hash2(i, 0, 123) * 56, y = 20 + hash2(i, 1, 123) * 40, h = 4 + hash2(i, 2, 123) * 6, r = 2 + hash2(i, 3, 123) * 3;
-          const glow = i & 1 ? ['#3ae0c0', '#a8fff0'] : ['#d058e0', '#ffb0ff'];
-          p.rect(x, y - h, 2, h, '#d8ccb0'); p.ellipse(x + 1, y - h, r + 1, r * 0.6 + 1, glow[0]); p.ellipse(x + 0.6, y - h - 0.6, r * 0.6, r * 0.35, glow[1]);
+      },
+      floor: (x, y) => {
+        const s = stone(x, y, FL2, 641, [64, 72, 78], [16, 20, 24], { bevel: 0.35 }), w = vnoise(x, y, 16, 642);
+        if (w > 0.62) { const c = mix(s.c, [26, 40, 50], Math.min(1, (w - 0.62) * 10)); return hash2(x, y, 643) > 0.97 ? [120, 150, 164] : c; }   // puddles
+        return s.c;
+      },
+      ceil: (x, y) => { const s = stone(x, y, W2, 651, [46, 54, 60], [18, 22, 24], { bevel: 0.5 }); return hash2(x, y, 652) > 0.985 ? [120, 150, 160] : s.c; },
+    },
+    fungal: {
+      wall: (x, y) => { const s = stone(x, y, W3, 661, [104, 86, 104], [36, 28, 38], { chip: 0.6, bevel: 0.8 }); return s.c; },
+      accent: (x, y) => {
+        let c = stone(x, y, W3, 661, [104, 86, 104], [36, 28, 38], { chip: 0.6, bevel: 0.8 }).c;
+        for (let i = 0; i < 6; i++) {   // shelf fungi with glowing gills
+          const cx = 6 + hash2(i, 0, 662) * 52, cy = 14 + hash2(i, 1, 662) * 44, r = 4 + hash2(i, 2, 662) * 5, dx = (x - cx) / r, dy = (y - cy) / (r * 0.45);
+          if (dx * dx + dy * dy < 1 && y <= cy) { const g = i & 1 ? [70, 220, 190] : [200, 90, 220]; return y > cy - 1.5 ? g : shade([122, 86, 118], 0.8 + (1 - dx * dx) * 0.4 - (cy - y) / r * 0.3); }
         }
-      }),
-      gen((x, y) => {
-        let c = rock(x, y, 124, [62, 52, 44]);
-        const m = vnoise(x, y, 16, 125);
-        if (m > 0.55) c = mix(c, [46, 74, 40], Math.min(1, (m - 0.55) * 6));
-        if (hash2(x >> 1, y >> 1, 126) > 0.97) c = [110, 100, 90];
+        if (vnoise(x, y, 8, 663) > 0.62) c = mix(c, [60, 86, 52], 0.55);
         return c;
-      }),
-      gen((x, y) => rock(x, y, 127, [48, 40, 52]))),
-    cinder: biomeSet(
-      gen((x, y) => brickColor(x, y, 131, [58, 50, 48], [20, 14, 12])),
-      gen((x, y) => {
-        const c = rock(x, y, 132, [56, 46, 44]), v = Math.abs(vnoise(x, y, 16, 133) - 0.5);
-        if (v < 0.03) return [255, 150 + (0.03 - v) * 3000, 60];
-        if (v < 0.08) return mix(c, [200, 60, 20], (0.08 - v) * 14);
+      },
+      floor: (x, y) => {
+        let c = shade([70, 58, 48], 0.7 + vnoise(x, y, 16, 671) * 0.3 + vnoise(x, y, 4, 672) * 0.2 + (hash2(x, y, 673) - 0.5) * 0.12);
+        const m = vnoise(x, y, 16, 674); if (m > 0.55) c = mix(c, [48, 76, 40], Math.min(1, (m - 0.55) * 6));
+        if (Math.abs(vnoise(x, y, 32, 675) - 0.5) < 0.012) c = mix(c, [92, 66, 46], 0.6);                                  // roots
+        if (hash2(x >> 1, y >> 1, 676) > 0.97) c = [120, 110, 100];                                            // pebbles
         return c;
-      }),
-      gen((x, y) => {
-        const c = slabs(x, y, 134, [56, 48, 46], [14, 10, 8]), v = Math.abs(vnoise(x, y, 32, 135) - 0.5);
-        return v < 0.02 ? [230, 110, 40] : v < 0.05 ? mix(c, [150, 40, 16], (0.05 - v) * 20) : c;
-      }),
-      gen((x, y) => { const k = 0.5 + vnoise(x, y, 16, 136) * 0.5; return [36 * k, 30 * k, 30 * k]; })),
-    frost: biomeSet(
-      gen((x, y) => brickColor(x, y, 141, [132, 146, 166], [66, 76, 94])),
-      paint(gen((x, y) => {
-        const c = brickColor(x, y, 142, [132, 146, 166], [66, 76, 94]), m = vnoise(x, y, 8, 143) * 0.6 + vnoise(x, y, 4, 144) * 0.4;
-        return m > 0.55 ? mix(c, [224, 238, 250], Math.min(1, (m - 0.55) * 4)) : c;
-      }), p => {
-        p.rect(0, 0, 64, 3, '#e4f2fc');
-        for (let i = 0; i < 12; i++) { const x = (i * 5.3 + hash2(i, 0, 145) * 3) | 0, h = 4 + hash2(i, 1, 145) * 12; p.line(x, 2, x, 2 + h, '#cfe8f8', 2); p.px(x, 2 + h, '#ffffff'); }
-      }),
-      gen((x, y) => {
-        const c = slabs(x, y, 146, [118, 132, 150], [70, 80, 96]);
-        return hash2(x >> 2, y, 147) > 0.9 ? mix(c, [210, 230, 245], 0.5) : c;
-      }),
-      gen((x, y) => { const k = 0.65 + vnoise(x, y, 16, 148) * 0.35; return [88 * k, 100 * k, 116 * k]; })),
+      },
+      ceil: (x, y) => shade([52, 42, 56], 0.6 + vnoise(x, y, 16, 681) * 0.4 + vnoise(x, y, 4, 682) * 0.15),
+    },
+    cinder: {
+      wall: (x, y) => { const s = stone(x, y, W1, 691, [64, 54, 52], [20, 12, 10]); return y < 10 ? shade(s.c, 0.6 + y * 0.04) : s.c; },   // soot at the top
+      accent: (x, y) => {
+        const s = stone(x, y, W1, 691, [64, 54, 52], [20, 12, 10]);
+        if (s.m) return vnoise(x, y, 8, 692) > 0.45 ? [255, 120 + vnoise(x, y, 4, 693) * 110, 40] : [150, 40, 14];   // glowing joints
+        if (s.edge <= 3) return mix(s.c, [170, 60, 20], (4 - s.edge) * 0.18);
+        return s.c;
+      },
+      floor: (x, y) => {
+        const s = stone(x, y, FL, 701, [58, 50, 48], [14, 10, 8], { bevel: 0.4 }), v = Math.abs(vnoise(x, y, 32, 702) - 0.5);
+        return v < 0.018 ? [240, 120, 40] : v < 0.045 ? mix(s.c, [150, 40, 16], (0.045 - v) * 22) : s.c;
+      },
+      ceil: (x, y) => shade([40, 32, 32], 0.55 + vnoise(x, y, 16, 711) * 0.45 + (hash2(x, y, 712) - 0.5) * 0.1),
+    },
+    frost: {
+      wall: (x, y) => { const s = stone(x, y, W1, 721, [134, 148, 168], [66, 76, 94]); return s.m ? s.c : s.dt <= 2 ? mix(s.c, [230, 242, 252], 0.6) : s.c; },
+      accent: (x, y) => {
+        const s = stone(x, y, W1, 721, [134, 148, 168], [66, 76, 94]);
+        let c = s.dt <= 2 && !s.m ? mix(s.c, [230, 242, 252], 0.6) : s.c;
+        const m = vnoise(x, y, 8, 722) * 0.6 + vnoise(x, y, 4, 723) * 0.4; if (m > 0.58) c = mix(c, [224, 238, 250], Math.min(1, (m - 0.58) * 4));
+        const ic = 3 + hash2(x >> 1, 4, 724) * 18 * (hash2(x >> 1, 5, 724) > 0.4 ? 1 : 0.2);             // icicles from the top
+        if (y < 3) c = [226, 240, 252]; else if (y < ic * (1 - Math.abs(((x & 1) - 0.5)) * 0.3)) c = mix([200, 228, 248], [255, 255, 255], 1 - y / ic);
+        return c;
+      },
+      floor: (x, y) => { const s = stone(x, y, FL, 731, [118, 132, 150], [70, 80, 96], { bevel: 0.35 }); return vnoise(x, y, 16, 732) > 0.6 ? mix(s.c, [200, 222, 240], 0.45) : s.c; },
+      ceil: (x, y) => shade([90, 102, 118], 0.65 + vnoise(x, y, 16, 741) * 0.35 + (hash2(x, y, 742) - 0.5) * 0.08),
+    },
   };
+  psx(exit); psx(entrance);
+  const biomes = {};
+  for (const k in SURF) biomes[k] = { wall: tex(SURF[k].wall), accent: tex(SURF[k].accent), floor: tex(SURF[k].floor), ceil: tex(SURF[k].ceil), exit, entrance };
 
   return {
-    tex: { wall, moss, floor, ceil, exit, entrance }, biomes,
+    tex: { wall: biomes.crypt.wall, moss: biomes.crypt.accent, floor: biomes.crypt.floor, ceil: biomes.crypt.ceil, exit, entrance }, biomes,
     town: { plainUp, winUp, plainLo, winLo, doorLo, signs, townStone, gateUp, gateLo, cobble, sky, SKYW, SKYH },
     folk, jobBoard: jobBoard(), well: well(), barrel: barrel(), crate: crate(), lamp: lamp(),
     enemies,

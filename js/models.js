@@ -885,7 +885,284 @@ const Models = (() => {
     },
   };
 
-  const MODELS = { slug, skeleton, rat, bat, husk, shambler, imp, wraith };
+  // ---------------- dungeon props ----------------
+  // Static furniture built the same way as the monsters (and cached once built): barrels, crates, coffins, urns,
+  // bones, candles, rubble, braziers, glowing mushrooms, ember heaps, cages, ice crystals, kelp and cobwebs.
+  // They share one painted atlas. Props are in world units (s = 1); the floor tile is 1 across.
+  RC.prop = { stave: [0, 0, 32, 32], board: [32, 0, 32, 32], lid: [64, 0, 16, 16], wax: [64, 16, 8, 16], flame: [72, 16, 8, 16], clay: [80, 0, 32, 32], bone: [112, 0, 16, 16], puff: [112, 16, 16, 16],
+    stone: [0, 32, 32, 32], carved: [32, 32, 32, 32], side: [64, 32, 32, 16], crystal: [96, 32, 32, 32], mgill: [64, 48, 16, 16], kelp: [80, 48, 16, 32],
+    mcap: [0, 64, 32, 32], mstem: [32, 64, 16, 32], fire: [48, 64, 16, 32], cloth: [64, 64, 16, 32], ember: [0, 96, 32, 32], web: [32, 96, 32, 32], skull: [80, 88, 48, 40] };
+  const rnd = st => { const s = (st.seed * 1e6) | 0; return k => hash(s, k, 41); };
+  const hoop = (M, c, r, rc) => { const p = []; for (let i = 0; i <= 8; i++) { const a = i / 8 * PI * 2; p.push(add(c, [cos(a) * r, sin(a) * r, 0])); } M.tube(p, p.map(() => [0.007, 0.012]), 4, rc); };
+  const rotZ = a => [[cos(a), sin(a), 0], [-sin(a), cos(a), 0], [0, 0, 1]];
+  // a rough faceted lump of rock sitting on the floor
+  function chunk(M, c, r, h, rc, tw) { M.tube([c, add(c, [r * 0.15, r * 0.1, h * 0.55]), add(c, [r * 0.25, -r * 0.1, h])], [[r, r * 0.8], [r * 0.85, r * 0.7], [r * 0.35, r * 0.3]], 5, rc, { side: [cos(tw), sin(tw), 0], cap1: true }); }
+  function skullAt(M, c, a, s) {
+    const K = RC.prop, f = [cos(a), sin(a), 0], up = [0, 0, 1];
+    const sk = [0, 0.03, 0.065, 0.1, 0.122].map((z, i) => add(c, add(mul(up, z * s), mul(f, [-0.004, 0.004, 0.012, 0.018, 0.02][i] * s))));
+    M.tube(sk, [[0.044, 0.048], [0.064, 0.072], [0.07, 0.079], [0.06, 0.07], [0.03, 0.035]].map(r => [r[0] * s, r[1] * s]), 8, K.skull, { side: [sin(a), -cos(a), 0], cap0: K.bone, cap1: K.bone });
+  }
+  function boneHeap(M, R, n, rad, k0, z) {
+    const K = RC.prop;
+    for (let i = 0; i < n; i++) {
+      const a = R(k0 + i * 3) * PI * 2, d = sqrt(R(k0 + i * 3 + 1)) * rad, b = R(k0 + i * 3 + 2) * PI * 2, L = 0.08 + R(k0 + i * 5 + 9) * 0.11;
+      const c = [cos(a) * d, sin(a) * d, (z || 0) + 0.012 + (i % 3) * 0.008], e = [cos(b) * L / 2, sin(b) * L / 2, (R(k0 + i) - 0.5) * 0.02];
+      M.bone(sub(c, e), add(c, e), 0.0105, K.bone, 4);
+    }
+  }
+  function barrel(st, M) {
+    const K = RC.prop, R = rnd(st), open = R(1) < 0.25;
+    M.tube([0, 0.07, 0.19, 0.31, 0.38].map(z => [0, 0, z]), [0.125, 0.148, 0.162, 0.148, 0.125], 8, K.stave, { rep: 2, cap0: K.lid, cap1: open ? false : K.lid, rot: R(2) });
+    if (open) M.tube([[0, 0, 0.33], [0, 0, 0.332]], [0.12, 0.12], 8, SW.dark, { cap1: true });
+    hoop(M, [0, 0, 0.065], 0.152, SW.iron); hoop(M, [0, 0, 0.315], 0.153, SW.iron); hoop(M, [0, 0, 0.19], 0.166, SW.rust);
+    return { head: [0, 0, 0.38], hr: 0.1, fr: 0.18 };
+  }
+  function crate(st, M) {
+    const K = RC.prop, R = rnd(st), s = 0.13 + R(1) * 0.04;
+    M.box([0, 0, s], rotZ((R(2) - 0.5) * 0.3), [s, s, s], K.board);
+    if (R(3) < 0.4) { const s2 = s * 0.72; M.box([(R(4) - 0.5) * 0.05, (R(5) - 0.5) * 0.05, 2 * s + s2], rotZ(R(6) * 1.2 - 0.6), [s2, s2, s2], K.board); }
+    return { head: [0, 0, 0.3], hr: 0.1, fr: s * 1.4 };
+  }
+  function sack(st, M) {
+    const K = RC.prop, R = rnd(st);
+    for (let n = 0; n < (R(1) < 0.4 ? 2 : 1); n++) {
+      const o = n ? [0.1 + R(2) * 0.08, -0.08, 0] : [0, 0, 0], s = n ? 0.8 : 1, j = k => (R(10 + k + n * 9) - 0.5) * 0.03;
+      M.tube([0, 0.05, 0.13, 0.21, 0.255, 0.28].map((z, i) => add(o, [j(i), j(i + 3), z * s])), [[0.1, 0.09], [0.135, 0.125], [0.14, 0.13], [0.11, 0.1], [0.045, 0.04], [0.03, 0.03]].map(r => [r[0] * s, r[1] * s]), 6, K.cloth, { cap0: true, rot: R(4) });
+      M.cone(add(o, [0, 0, 0.27 * s]), add(o, [j(7), j(8), 0.34 * s]), 0.035 * s, K.cloth, 5);
+    }
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.16 };
+  }
+  function urn(st, M) {
+    const K = RC.prop, R = rnd(st);
+    for (let n = 0; n < (R(1) < 0.35 ? 2 : 1); n++) {
+      const o = n ? [0.13, 0.05 - R(2) * 0.1, 0] : [0, 0, 0], s = n ? 0.7 : 0.9 + R(3) * 0.25;
+      M.tube([0, 0.02, 0.08, 0.16, 0.22, 0.25, 0.275].map(z => add(o, [0, 0, z * s])), [0.06, 0.082, 0.112, 0.1, 0.058, 0.05, 0.068].map(r => r * s), 8, K.clay, { cap0: true, rot: R(4 + n) });
+      M.tube([add(o, [0, 0, 0.255 * s]), add(o, [0, 0, 0.256 * s])], [0.052 * s, 0.052 * s], 8, SW.dark, { cap1: true });
+    }
+    return { head: [0, 0, 0.3], hr: 0.08, fr: 0.13 };
+  }
+  function sarcophagus(st, M) {
+    const K = RC.prop, R = rnd(st), slid = R(1) < 0.3;
+    M.box([0, 0, 0.02], I3, [0.2, 0.41, 0.02], K.stone);
+    M.box([0, 0, 0.14], I3, [0.17, 0.38, 0.1], K.side);
+    if (slid) { M.box([0, 0, 0.236], I3, [0.15, 0.36, 0.004], SW.dark); M.box([0.07, 0.06, 0.27], rotZ(0.18), [0.19, 0.4, 0.03], K.carved); }
+    else M.box([0, 0, 0.27], I3, [0.19, 0.4, 0.03], K.carved);
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.3 };
+  }
+  function bones(st, M) {
+    const R = rnd(st);
+    boneHeap(M, R, 3 + (R(1) * 5 | 0), 0.2, 20);
+    if (R(2) < 0.65) skullAt(M, [(R(3) - 0.5) * 0.2, (R(4) - 0.5) * 0.2, -0.008], R(5) * PI * 2, 0.95);
+    return { head: [0, 0, 0.1], hr: 0.05, fr: 0 };
+  }
+  function candles(st, M) {
+    const K = RC.prop, R = rnd(st), n = 3 + (R(1) * 4 | 0);
+    for (let i = 0; i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = i ? 0.04 + R(20 + i) * 0.08 : 0, h = 0.04 + R(30 + i) * 0.1 * (i ? 0.8 : 1.2), r = 0.011 + R(40 + i) * 0.007, c = [cos(a) * d, sin(a) * d, 0];
+      M.tube([c, add(c, [0, 0, h])], [r * 1.15, r], 5, K.wax, { cap1: K.wax });
+      M.gem(add(c, [0, 0, h + 0.017]), 0.0085, K.flame);
+    }
+    return { head: [0, 0, 0.15], hr: 0.05, fr: 0 };
+  }
+  function rubble(st, M) {
+    const K = RC.prop, R = rnd(st), n = 3 + (R(1) * 4 | 0);
+    for (let i = 0; i < n; i++) { const a = R(10 + i) * PI * 2, d = sqrt(R(20 + i)) * 0.2, r = 0.03 + R(30 + i) * (i ? 0.05 : 0.08); chunk(M, [cos(a) * d, sin(a) * d, 0], r, r * (0.8 + R(40 + i)), K.stone, R(50 + i) * 6); }
+    return { head: [0, 0, 0.1], hr: 0.05, fr: 0 };
+  }
+  function brazier(st, M) {
+    const K = RC.prop, t = st.t + st.seed * 9;
+    for (let i = 0; i < 3; i++) { const a = i / 3 * PI * 2; M.tube([[cos(a) * 0.14, sin(a) * 0.14, 0], [cos(a) * 0.1, sin(a) * 0.1, 0.16], [cos(a) * 0.08, sin(a) * 0.08, 0.3]], [0.014, 0.011, 0.012], 4, SW.iron); }
+    M.tube([[0, 0, 0.27], [0, 0, 0.33], [0, 0, 0.38]], [0.05, 0.13, 0.165], 8, SW.iron, { cap0: true });
+    hoop(M, [0, 0, 0.38], 0.165, SW.rust);
+    M.tube([[0, 0, 0.36], [0, 0, 0.362]], [0.15, 0.15], 8, SW.dark, { cap1: true });
+    for (let i = 0; i < 5; i++) { const a = i * 2.4; M.gem([cos(a) * 0.07, sin(a) * 0.07, 0.375], 0.035, SW.ember); }
+    for (let i = 0; i < 3; i++) {
+      const a = i / 3 * PI + sin(t * 1.3) * 0.2, w = 0.12, hh = 0.2 + sin(t * 9 + i * 2) * 0.04 + sin(t * 23 + i) * 0.02, sw = sin(t * 7 + i * 1.7) * 0.03;
+      const dx = cos(a) * w, dy = sin(a) * w;
+      M.card([-dx, -dy, 0.36], [dx, dy, 0.36], [dx * 0.4 + sw, dy * 0.4, 0.36 + hh], [-dx * 0.4 + sw, -dy * 0.4, 0.36 + hh], K.fire);
+    }
+    return { head: [0, 0, 0.5], hr: 0.1, fr: 0.18, live: 1 };
+  }
+  function mushrooms(st, M) {
+    const K = RC.prop, R = rnd(st), n = 2 + (R(1) * 4 | 0), big = st.big ? 1.5 : 1;
+    for (let i = 0; i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = i ? 0.06 + R(20 + i) * 0.14 : 0, h = (i ? 0.07 + R(30 + i) * 0.15 : 0.2 + R(31) * 0.14) * big, b = [cos(a) * d, sin(a) * d, 0];
+      const lean = [(R(40 + i) - 0.5) * h * 0.4, (R(50 + i) - 0.5) * h * 0.4, 0], top = add(add(b, lean), [0, 0, h]);
+      M.tube([b, add(add(b, mul(lean, 0.4)), [0, 0, h * 0.5]), top], [0.02 + h * 0.09, 0.016 + h * 0.06, 0.014 + h * 0.05], 6, K.mstem, {});
+      const cr = 0.045 + h * 0.42;
+      M.tube([add(top, [0, 0, -0.012]), add(top, [0, 0, cr * 0.22]), add(top, [0, 0, cr * 0.42]), add(top, [0, 0, cr * 0.5])], [cr, cr * 0.86, cr * 0.5, cr * 0.06], 7, K.mcap, { cap0: K.mgill, rot: R(60 + i) });
+    }
+    for (let i = 0; i < (R(2) * 3 | 0); i++) { const a = R(70 + i) * PI * 2, d = 0.12 + R(80 + i) * 0.1, r = 0.03 + R(90 + i) * 0.03, c = [cos(a) * d, sin(a) * d, 0]; M.tube([c, add(c, [0, 0, r * 0.8]), add(c, [0, 0, r * 1.6])], [r * 0.6, r, r * 0.2], 6, K.puff, { cap0: true }); }
+    return { head: [0, 0, 0.3], hr: 0.1, fr: 0.16 };
+  }
+  function embers(st, M) {
+    const K = RC.prop, R = rnd(st), n = 3 + (R(1) * 4 | 0);
+    for (let i = 0; i < n; i++) { const a = R(10 + i) * PI * 2, d = sqrt(R(20 + i)) * 0.17, r = 0.04 + R(30 + i) * (i ? 0.06 : 0.09); chunk(M, [cos(a) * d, sin(a) * d, 0], r, r * (0.8 + R(40 + i) * 0.8), K.ember, R(50 + i) * 6); }
+    for (let i = 0; i < 4; i++) { const a = R(60 + i) * PI * 2, d = R(70 + i) * 0.2; M.gem([cos(a) * d, sin(a) * d, 0.012], 0.014, SW.ember); }
+    return { head: [0, 0, 0.2], hr: 0.05, fr: 0.12 };
+  }
+  function cage(st, M) {
+    const R = rnd(st), s = 0.19, h = 0.6;
+    for (const [x, y] of [[-s, -s], [s, -s], [s, s], [-s, s]]) M.tube([[x, y, 0], [x, y, h]], [0.016, 0.016], 4, SW.iron, { cap1: true });
+    for (let k = 0; k < 4; k++) {
+      const ax = k % 2 ? [0, 1, 0] : [1, 0, 0], nx = k % 2 ? [k < 2 ? s : -s, 0, 0] : [0, k < 2 ? s : -s, 0];
+      for (const z of [0.02, h - 0.02, h * 0.55]) M.box(add(nx, [0, 0, z]), [ax, cross([0, 0, 1], ax), [0, 0, 1]], [s, 0.009, 0.011], SW.iron);
+      for (let i = 1; i < 4; i++) { const p = add(nx, mul(ax, -s + i * s / 2)); if (!(k === 0 && i === 2 && R(1) < 0.5)) M.tube([p, add(p, [0, 0, h])], [0.007, 0.007], 4, SW.rust); }
+    }
+    M.box([0, 0, h + 0.008], I3, [s + 0.01, s + 0.01, 0.008], SW.iron);
+    boneHeap(M, R, 4, 0.12, 20); if (R(2) < 0.7) skullAt(M, [0.05, -0.04, 0], R(3) * PI * 2, 0.9);
+    return { head: [0, 0, h], hr: 0.1, fr: 0.26 };
+  }
+  function crystals(st, M) {
+    const K = RC.prop, R = rnd(st), n = 3 + (R(1) * 4 | 0);
+    for (let i = 0; i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = i ? 0.04 + R(20 + i) * 0.12 : 0, L = i ? 0.12 + R(30 + i) * 0.22 : 0.3 + R(31) * 0.22, r = 0.025 + L * 0.13;
+      const b = [cos(a) * d, sin(a) * d, -0.02], dir = nrm([cos(a) * d * 3 + (R(40 + i) - 0.5) * 0.4, sin(a) * d * 3 + (R(50 + i) - 0.5) * 0.4, 1]);
+      M.tube([b, add(b, mul(dir, L * 0.72)), add(b, mul(dir, L))], [r, r * 0.88, 0.003], 6, K.crystal, { rot: R(60 + i) });
+    }
+    return { head: [0, 0, 0.4], hr: 0.1, fr: 0.13 };
+  }
+  function kelp(st, M) {
+    const K = RC.prop, R = rnd(st), n = 3 + (R(1) * 3 | 0);
+    for (let i = 0; i < n; i++) {
+      const a = R(10 + i) * PI * 2, d = R(20 + i) * 0.12, b = [cos(a) * d, sin(a) * d, 0], h = 0.18 + R(30 + i) * 0.28, f = R(40 + i) * PI * 2, w = 0.028 + R(50 + i) * 0.015, rows = [];
+      for (let j = 0; j <= 5; j++) {
+        const k = j / 5, c = add(b, [sin(k * 5 + f) * 0.04 * k + k * k * 0.05 * cos(a), cos(k * 4 + f) * 0.03 * k + k * k * 0.05 * sin(a), h * k]);
+        const sd = [cos(f + k) * w * (1 - k * 0.5), sin(f + k) * w * (1 - k * 0.5), 0];
+        rows.push([sub(c, sd), add(c, sd)]);
+      }
+      M.sheet(rows, K.kelp);
+    }
+    return { head: [0, 0, 0.3], hr: 0.05, fr: 0 };
+  }
+  // a cobweb across a room corner; the corner is at the origin and the two walls run along +x and +y
+  function web(st, M) {
+    const K = RC.prop, top = min(1.15, (st.h || 1.3) - 0.04), s = 0.32 + rnd(st)(1) * 0.18;
+    const A = M.P([0.02, 0.02, top - s * 1.2]), B = M.P([s, 0.02, top]), C = M.P([0.02, s, top]);
+    M.tri(A, B, C, [0.01, 0.01, 0.99, 0.01, 0.01, 0.99], K.web, DS | TR);
+    return { head: [0, 0, top], hr: 0.05, fr: 0 };
+  }
+  const PROPS = { barrel, crate, sack, urn, sarcophagus, bones, candles, rubble, brazier, mushrooms, embers, cage, crystals, kelp, web };
+  function woodGrain(x, y, w, s, dark, light) { const g = fb(x * 3, y * 0.4, 0, 6, s), r = abs(sin((x + g * 6) * 1.7)); return mixC(dark, light, clamp(g * 0.9 + r * 0.25, 0, 1)); }
+  function stoneTone(x, y, w, s) {
+    const n = fb(x, y, w, 8, s), m = fb(x, y, w, 2, s + 3);
+    let c = scl([132, 126, 116], 0.8 + n * 0.2 + (m - 0.5) * 0.2);
+    if (hash(x >> 1, y, s + 5) > 0.96) c = scl(c, 0.84);                              // chisel marks
+    if (abs(fb(x, y, w, 12, s + 7) - 0.5) < 0.014) c = scl(c, 0.55);                 // hairline cracks
+    if (fb(x, y, w, 6, s + 9) > 0.8) c = mixC(c, [92, 100, 66], 0.3);               // a little lichen
+    return c;
+  }
+  PAINT.prop = (T, K) => {
+    paint(T, K.stave, (x, y, w, h) => {
+      const p = x >> 3, lx = x & 7, tone = 0.82 + hash(p, 0, 5) * 0.3;
+      if (lx === 0) return [28, 18, 12];
+      let c = scl(woodGrain(x, y, w, 300 + p, [74, 46, 26], [138, 92, 54]), tone);
+      if (lx === 1) c = scl(c, 1.18); if (lx === 7) c = scl(c, 0.7);
+      if (y < 4 || y > h - 4) c = scl(c, 0.72);
+      if (fb(x, y, w, 8, 307) > 0.7) c = mixC(c, [40, 50, 34], 0.4);   // damp rot
+      return c;
+    });
+    paint(T, K.board, (x, y, w, h) => {
+      const fr = x < 4 || y < 4 || x > w - 5 || y > h - 5, d = abs(x - (h - 1 - y)) < 3;
+      let c;
+      if (fr) { c = woodGrain(x < 4 || x > w - 5 ? x : y, x < 4 || x > w - 5 ? y : x, 0, 311, [70, 44, 24], [124, 84, 48]); if ((x === 4 || x === w - 5 || y === 4 || y === h - 5)) c = scl(c, 0.55); }
+      else if (d) { c = scl(woodGrain(x + y, x - y, 0, 312, [80, 52, 30], [142, 98, 58]), 1.05); if (abs(x - (h - 1 - y)) === 2) c = scl(c, 0.6); }
+      else { const r = y >> 3; c = scl(woodGrain(y, x, 0, 313 + r, [86, 58, 34], [150, 106, 62]), 0.85 + hash(r, 1, 9) * 0.25); if ((y & 7) === 0) c = [34, 22, 14]; }
+      if ((x === 2 || x === w - 3) && (y === 2 || y === h - 3)) c = [150, 150, 146];   // nails
+      return c;
+    });
+    paint(T, K.lid, (x, y, w, h) => { const dx = x - 7.5, dy = y - 7.5, r = Math.hypot(dx, dy); let c = woodGrain(x, y, 0, 320, [70, 44, 24], [128, 86, 50]); if (x % 4 === 0) c = scl(c, 0.5); if (r > 6.4) c = scl([74, 72, 70], 0.8 + hash(x, y, 3) * 0.3); return c; });
+    paint(T, K.wax, (x, y, w, h) => { const d = fb(x * 2, y * 0.3, 0, 4, 330); return scl([226, 212, 176], 0.78 + d * 0.3 + (y > h - 3 ? 0.12 : 0)); });
+    paint(T, K.flame, (x, y, w, h) => [255, 200 + y * 3, 90 + y * 8, 255, 1]);
+    paint(T, K.clay, (x, y, w, h) => {
+      const v = y / h, n = fb(x, y, w, 8, 340);
+      let c = scl([158, 84, 50], 0.7 + n * 0.45);
+      if (v > 0.52 && v < 0.64) { c = scl([62, 38, 28], 0.85 + n * 0.3); if (abs((v - 0.58) / 0.05 - sin(x / w * PI * 12)) < 0.35) c = [184, 140, 86]; }
+      if (abs(v - 0.505) < 0.015 || abs(v - 0.655) < 0.015) c = [176, 132, 82];
+      if (v < 0.25) c = mixC(c, [60, 48, 38], (0.25 - v) * 2.4 * fb(x, y, w, 5, 341));   // grime at the foot
+      if (cell(x, y, 9, 342, w)[0] < 0.12 && hash(x, y, 7) > 0.4) c = scl(c, 0.55);         // chips
+      return c;
+    });
+    paint(T, K.bone, (x, y, w) => boneTone(x, y, w, 350));
+    paint(T, K.puff, (x, y, w) => { const [d, , id] = cell(x, y, 5, 351, w); return d < 0.3 && id > 0.5 ? [92, 72, 50] : scl([214, 196, 160], 0.8 + fb(x, y, w, 6, 352) * 0.3); });
+    paint(T, K.stone, (x, y, w, h) => { let c = stoneTone(x, y, w, 360); if (x === 0 || y === 0 || x === w - 1 || y === h - 1) c = scl(c, 0.7); return c; });
+    paint(T, K.side, (x, y, w, h) => {
+      let c = stoneTone(x, y, 0, 361);
+      const ax = (x % 11) - 5, ay = h - 3 - y;   // three carved arches
+      const inA = (ax, ay) => ay > 0 && ay < 10 && (ay <= 6 ? abs(ax) < 3.5 : Math.hypot(ax, ay - 6) < 3.5);
+      if (inA(ax, ay)) c = scl(c, inA(ax - 1, ay + 1) ? 0.66 : 0.5); else if (inA(ax + 1, ay - 1)) c = scl(c, 1.15);
+      if (y < 2) c = scl(c, 1.12); if (y > h - 3) c = scl(c, 0.68);
+      return c;
+    });
+    paint(T, K.carved, (x, y, w, h) => {
+      let c = stoneTone(x, y, w, 362);
+      const b = min(x, y, w - 1 - x, h - 1 - y);
+      if (b < 3) c = scl(c, b === 0 ? 0.7 : 1.15);
+      else if (b === 3) c = scl(c, 0.6);
+      const cx = abs(x - 15.5), cy = y - h * 0.3;
+      if ((cx < 2.5 && y > 6 && y < h - 6) || (abs(cy) < 2.5 && cx < 9)) c = scl(c, 1.22);                        // raised cross
+      else if ((cx < 3.5 && y > 5 && y < h - 5) || (abs(cy) < 3.5 && cx < 10)) c = scl(c, 0.62);
+      return c;
+    });
+    paint(T, K.crystal, (x, y, w, h) => {
+      const n = fb(x, y, w, 6, 370), st = abs(sin(x / w * PI * 6 + n * 2));
+      if (hash(x, y, 371) > 0.985) return [230, 250, 255, 255, 1];
+      if (y > h - 6 && st > 0.8) return [170, 230, 255, 255, 1];
+      return mixC([88, 132, 176], [196, 230, 250], clamp(st * 0.6 + n * 0.5 + y / h * 0.3, 0, 1));
+    });
+    paint(T, K.mgill, (x, y, w, h) => { const dx = x - 7.5, dy = y - 7.5, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx); if (r < 2) return [70, 52, 60]; return scl(sin(a * 13) > 0 ? [134, 108, 126] : [72, 50, 66], 1.1 - r / 14); });
+    paint(T, K.kelp, (x, y, w, h) => {
+      const v = y / h, c0 = 7.5 + sin(v * 9) * 1.5, hw = 6.5 - v * 2 + sin(y * 1.3) * 0.8;
+      if (abs(x - c0) > hw) return null;
+      if ((x + y * 3) % 11 === 0 && v > 0.4) return null;   // ragged holes
+      let c = mixC([38, 62, 34], [92, 110, 46], fb(x, y, 0, 6, 380));
+      if (abs(x - c0) < 0.8) c = scl(c, 0.6);
+      return scl(c, 0.7 + v * 0.45);
+    });
+    paint(T, K.mcap, (x, y, w, h) => {
+      const v = y / h, [d, , id] = cell(x * 2.2, y, 6, 390, w * 2.2);
+      if (d < 0.26 && id > 0.35 && v < 0.85) return id > 0.8 ? [150, 255, 220, 255, 1] : [70, 220, 190, 255, 1];
+      if (d < 0.34 && id > 0.35 && v < 0.85) return [40, 90, 86];
+      let c = mixC([60, 34, 64], [120, 70, 112], fb(x, y, w, 8, 391));
+      if (v < 0.1) c = scl(c, 0.7);
+      return c;
+    });
+    paint(T, K.mstem, (x, y, w, h) => { const v = y / h; let c = scl([206, 194, 168], 0.7 + fb(x * 3, y * 0.4, w, 5, 392) * 0.4); if (v < 0.2) c = mixC(c, [70, 58, 46], (0.2 - v) * 4); return c; });
+    paint(T, K.fire, (x, y, w, h) => {
+      const v = y / h, n = fb(x, y, 0, 4, 395), hw = 7.5 * Math.pow(1 - v, 0.8) * (0.75 + n * 0.5);
+      if (abs(x - 7.5) > hw) return null;
+      const c = abs(x - 7.5) / max(0.5, hw);
+      return v < 0.35 && c < 0.5 ? [255, 244, 190, 255, 1] : v < 0.7 && c < 0.8 ? [255, 160, 50, 255, 1] : [220, 70, 24, 255, 1];
+    });
+    paint(T, K.cloth, (x, y, w, h) => {
+      let c = scl([158, 132, 90], 0.72 + fb(x, y, w, 6, 400) * 0.35 + ((x ^ y) & 1) * 0.08);
+      if (abs(x - 8) === 0 && y % 3 !== 0) c = scl(c, 0.55);   // seam
+      if (fb(x, y, w, 7, 401) > 0.68) c = mixC(c, [70, 54, 40], 0.5);
+      return c;
+    });
+    paint(T, K.ember, (x, y, w, h) => {
+      const n = fb(x, y, w, 8, 410), cr = abs(fb(x, y, w, 10, 411) - 0.5);
+      if (cr < 0.03) return [255, 150 + (0.03 - cr) * 3000, 50, 255, 1];
+      if (cr < 0.07) return mixC(scl([60, 44, 40], 0.7 + n * 0.5), [190, 54, 20], (0.07 - cr) * 14);
+      return scl([60, 46, 42], 0.65 + n * 0.55);
+    });
+    paint(T, K.web, (x, y, w, h) => {
+      const r = Math.hypot(x, y), a = Math.atan2(y, x), sp = (a / (PI / 2)) * 9;
+      if (r > w * 0.98 - (x + y) * 0.02) return null;
+      const spoke = abs(sp - Math.round(sp)) * r < 0.5, ring = abs(((r + sin(sp * PI) * 1.2) % 4.5) - 2.2) < 0.45 && r > 3;
+      if (!spoke && !ring) return null;
+      return [214, 214, 206, 150 + hash(x, y, 9) * 100 | 0];
+    });
+    // the skull is the Bone Rattler's own, with its eye lights put out
+    const S = texOf('skeleton'), sr = RC.skeleton.skull, d = K.skull;
+    for (let y = 0; y < d[3]; y++) for (let x = 0; x < d[2]; x++) {
+      const i = (sr[1] + y) * TW + sr[0] + x, o = (d[1] + y) * TW + d[0] + x;
+      T.c[o] = S.g[i] ? (30 | 22 << 8 | 18 << 16) : S.c[i]; T.a[o] = S.a[i]; T.g[o] = 0;
+    }
+  };
+
+  const MODELS = Object.assign({ slug, skeleton, rat, bat, husk, shambler, imp, wraith }, PROPS);
+  const texKey = k => PROPS[k] ? 'prop' : k;
   const VARIANT = {
     slug_m: ['slug', [1.15, 0.7, 1.1]], skeleton_b: ['skeleton', [1, 0.95, 0.85], 1], rat_m: ['rat', [0.8, 0.75, 0.75]], husk_b: ['husk', [0.8, 0.95, 1.1], 1],
     shambler_m: ['shambler', [0.9, 1.1, 0.8]], shambler_b: ['shambler', [1.1, 0.9, 1.15], 1], skeleton_m: ['skeleton', [0.6, 0.5, 0.45]], imp_b: ['imp', [1.1, 0.85, 0.7], 1],
@@ -1003,12 +1280,15 @@ const Models = (() => {
     };
     for (const it of items) {
       const make = MODELS[it.kind]; if (!make) { if (it.e) it.e.proj = null; continue; }
-      const T = texOf(it.kind), M = new Mesh(), st = it.st, info = make(st, M);
+      const st = it.st, T = texOf(texKey(it.kind));
+      let M, info;
+      if (it.cache && it.cache.M) { M = it.cache.M; info = it.cache.info; }
+      else { M = new Mesh(); info = make(st, M); if (it.cache && !info.live) { it.cache.M = M; it.cache.info = info; } }
       if (it.crown) crown(M, info.head, info.hr);
       const dk = ease(st.dead || 0), th = info.own ? 0 : dk * PI / 2 * 0.95, ct = cos(th), stt = sin(th);
       noGlow = dk > 0.6; dark = 1 - 0.45 * dk; tint = it.tint; flash = it.flash; minFog = it.minFog || 0;
       const flying = it.z > it.z0 + 0.05;
-      shadow(it, (info.fr || 0.3) * it.s * (flying ? 0.75 : 1), flying ? 0.28 : 0.45, R);
+      if (info.fr !== 0) shadow(it, (info.fr || 0.3) * it.s * (flying ? 0.75 : 1), flying ? 0.28 : 0.45, R);
       const n = M.v.length; grow(n);
       const s = it.s, fx = cos(it.face), fy = sin(it.face), rxv = -fy, ryv = fx;
       for (let i = 0; i < n; i++) {
@@ -1044,5 +1324,5 @@ const Models = (() => {
     tint = null; noGlow = false; dark = 1; flash = false;
   }
 
-  return { draw, variant, kinds: Object.keys(MODELS) };
+  return { draw, variant, kinds: Object.keys(MODELS), props: Object.keys(PROPS) };
 })();

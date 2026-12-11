@@ -313,6 +313,62 @@ const Viewmodel = (() => {
     }
     return out;
   }
+  // ---------- painted material maps (multiplied over each face's lit colour, PSX-style affine mapping) ----------
+  // 64x64 detail maps near white: brushed steel with nicks and rust, tarnished gold, grained leather with stitching,
+  // wood grain with knots, chipped paint, woven cloth. Finished to 15-bit with an ordered dither like the monsters.
+  const hsh = (x, y, s) => { let h = (x * 374761393 + y * 668265263 + s * 982451653) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const vn = (x, y, f, s) => {   // tiling value noise, period 64
+    const gx = x / 64 * f, gy = y / 64 * f, x0 = Math.floor(gx), y0 = Math.floor(gy), tx = gx - x0, ty = gy - y0, w = k => ((k % f) + f) % f;
+    const sm = t => t * t * (3 - 2 * t), a = hsh(w(x0), w(y0), s), b = hsh(w(x0 + 1), w(y0), s), c = hsh(w(x0), w(y0 + 1), s), d = hsh(w(x0 + 1), w(y0 + 1), s);
+    return a + (b - a) * sm(tx) + (c - a) * sm(ty) + (a - b - c + d) * sm(tx) * sm(ty);
+  };
+  const BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const MAPS = {
+    metal: (x, y) => {
+      let k = 0.9 + (hsh(x, 0, 1) - 0.5) * 0.12 + (vn(x, y, 4, 2) - 0.5) * 0.12 + (hsh(x, y >> 2, 3) - 0.5) * 0.05;     // brushed along the length
+      for (let i = 0; i < 7; i++) { const sx = hsh(i, 1, 4) * 64, sy = hsh(i, 2, 4) * 64, sl = (hsh(i, 3, 4) - 0.5) * 1.6, L = 4 + hsh(i, 4, 4) * 10, t = y - sy;
+        if (t >= 0 && t < L && Math.abs(x - (sx + t * sl)) < 0.6) k = i & 1 ? 1.08 : 0.7; }                                  // scratches
+      if (hsh(x, y, 5) > 0.975) k *= 0.72;                                                                                   // pits
+      const r = vn(x, y, 8, 6) * 0.7 + vn(x, y, 32, 7) * 0.3; if (r > 0.78) return [k * 0.92, k * (0.86 - (r - 0.78) * 2), k * (0.8 - (r - 0.78) * 3)];   // rust
+      return [k, k, k * 1.02];
+    },
+    gold: (x, y) => { let k = 0.86 + (vn(x, y, 8, 11) - 0.5) * 0.3 + (hsh(x, y, 12) - 0.5) * 0.1; if ((y & 7) === 0 || hsh(x >> 2, y >> 3, 14) > 0.9 && (x & 3) === 0) k *= 0.72; const t = vn(x, y, 4, 13); return t > 0.64 ? [k * 0.78, k * 0.8, k * 0.66] : [k, k, k]; },
+    leather: (x, y) => {
+      let k = 0.86 + (vn(x, y, 16, 21) - 0.5) * 0.18 + (hsh(x, y, 22) - 0.5) * 0.08;
+      if (Math.abs(vn(x, y, 4, 23) - 0.5) < 0.02) k *= 0.75;                                                                   // creases
+      if ((y & 15) === 2 && (x & 3) < 2) k = 1.06;                                                                            // stitching
+      return [k, k * 0.97, k * 0.92];
+    },
+    wood: (x, y) => {
+      const g = Math.sin((x + vn(x, y, 4, 31) * 9) * 0.9) * 0.5 + 0.5;
+      let k = 0.7 + g * 0.26 + (hsh(x, y >> 1, 32) - 0.5) * 0.1;
+      const kx = x - 40, ky = y - 22; if (kx * kx + ky * ky * 0.3 < 9) k *= 0.72;                                          // a knot
+      return [k, k * 0.95, k * 0.88];
+    },
+    paint: (x, y) => { const k = 0.92 + (vn(x, y, 8, 41) - 0.5) * 0.1 + (hsh(x, y, 42) - 0.5) * 0.05; return vn(x, y, 8, 43) > 0.73 ? [0.72, 0.6, 0.5] : [k, k, k]; },   // chips to bare wood
+    cloth: (x, y) => { const k = (((x ^ y) & 1) ? 0.95 : 0.84) + (vn(x, y, 8, 51) - 0.5) * 0.12; return [k, k, k]; },
+  };
+  const PATS = {};
+  function patOf(g, mat) {
+    if (PATS[mat] !== undefined) return PATS[mat];
+    if (!MAPS[mat] || typeof document === 'undefined') return (PATS[mat] = null);
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x2 = c.getContext('2d'), im = x2.createImageData(64, 64);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+      const v = MAPS[mat](x, 63 - y), o = (BAY[(y & 3) * 4 + (x & 3)] / 16 - 0.47) * 8, i = (y * 64 + x) * 4;
+      for (let k = 0; k < 3; k++) im.data[i + k] = Math.max(0, Math.min(255, Math.round((Math.min(1, v[k]) * 255 + o) / 8) * 8));
+      im.data[i + 3] = 255;
+    }
+    x2.putImageData(im, 0, 0);
+    return (PATS[mat] = g.createPattern(c, 'repeat'));
+  }
+  // texture coordinates by planar projection on the face's own (local) plane; the grain runs along local y
+  const TEXS = 190;
+  function uvOf(L) {
+    const n = cross(sub(L[1], L[0]), sub(L[2], L[0])), ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+    const pick = ay >= ax && ay >= az ? v => [v[0], v[2]] : ax >= az ? v => [v[2], v[1]] : v => [v[0], v[1]];
+    return L.map(v => { const q = pick(v); return [q[0] * TEXS, q[1] * TEXS]; });
+  }
   const MAT = {
     metal: { amb: 0.38, dif: 0.7, spec: 0.45, pow: 24 },
     gold: { amb: 0.4, dif: 0.75, spec: 0.7, pow: 12 },
@@ -320,11 +376,12 @@ const Viewmodel = (() => {
     paint: { amb: 0.45, dif: 0.65, spec: 0.15, pow: 6 },
     wood: { amb: 0.45, dif: 0.6, spec: 0.02, pow: 4 },
     glow: { amb: 1.25, dif: 0, spec: 0, pow: 1 },
+    cloth: { amb: 0.45, dif: 0.65, spec: 0.03, pow: 4 },
   };
   const LIGHT = norm([-0.45, 0.75, -0.5]);   // from up-left, slightly behind the player
   const HALF = norm([LIGHT[0], LIGHT[1], LIGHT[2] - 1]);
 
-  function shadeFace(w, col, mat, bias, out) {
+  function shadeFace(w, col, mat, bias, out, L) {
     const n = norm(cross(sub(w[1], w[0]), sub(w[2], w[0])));
     const c = w.reduce((s, v) => [s[0] + v[0], s[1] + v[1], s[2] + v[2]], [0, 0, 0]).map(k => k / w.length);
     if (dot(n, c) >= 0) return;                         // facing away
@@ -332,10 +389,10 @@ const Viewmodel = (() => {
     const m = MAT[mat];
     const l = m.amb + m.dif * Math.max(0, dot(n, LIGHT));
     const sp = m.spec * Math.pow(Math.max(0, dot(n, HALF)), m.pow) * 255;
-    out.push({ poly, depth: Math.max(...w.map(v => v[2])) - bias + c[2] * 0.001, col, l, sp });
+    out.push({ poly, depth: Math.max(...w.map(v => v[2])) - bias + c[2] * 0.001, col, l, sp, mat, w: poly.length === w.length ? w : null, uv: L && MAPS[mat] ? uvOf(L) : null });
   }
   function collect(model, T, out) {
-    for (const p of model) for (const f of p.faces) shadeFace(f.v.map(v => xform(v, T)), f.col, f.mat, p.bias || 0, out);
+    for (const p of model) for (const f of p.faces) shadeFace(f.v.map(v => xform(v, T)), f.col, f.mat, p.bias || 0, out, f.v);
   }
   // a square-section limb from a to b (camera space), widths wa / wb, wound outward
   function limb(a, b, wa, wb, col, mat, out) {
@@ -343,7 +400,8 @@ const Viewmodel = (() => {
     const u = norm(cross(d, up)), v = cross(u, d);
     const sq = (p, w) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [p[0] + (u[0] * i + v[0] * j) * w, p[1] + (u[1] * i + v[1] * j) * w, p[2] + (u[2] * i + v[2] * j) * w]);
     const A = sq(a, wa), B = sq(b, wb), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-    const put = vs => { const n = cross(sub(vs[1], vs[0]), sub(vs[2], vs[0])), c = vs.reduce((s, q) => [s[0] + q[0] / vs.length, s[1] + q[1] / vs.length, s[2] + q[2] / vs.length], [0, 0, 0]); shadeFace(dot(n, sub(c, mid)) < 0 ? vs.slice().reverse() : vs, hex(col), mat, 0, out); };
+    const loc = q => { const r = sub(q, a); return [dot(r, u), dot(r, d), dot(r, v)]; };   // the limb's own frame, so the texture rides with it
+    const put = vs => { const n = cross(sub(vs[1], vs[0]), sub(vs[2], vs[0])), c = vs.reduce((s, q) => [s[0] + q[0] / vs.length, s[1] + q[1] / vs.length, s[2] + q[2] / vs.length], [0, 0, 0]); const o = dot(n, sub(c, mid)) < 0 ? vs.slice().reverse() : vs; shadeFace(o, hex(col), mat, 0, out, o.map(loc)); };
     for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; put([A[i], A[j], B[j], B[i]]); }
     put(A); put(B);
   }
@@ -356,7 +414,7 @@ const Viewmodel = (() => {
     const L = Math.hypot(sh[0] - hand[0], sh[1] - hand[1], sh[2] - hand[2]), k1 = 0.07 / L, k2 = Math.min(1, 0.3 / L);
     limb(along(-0.035 / L), along(k1), 0.027, 0.029, '#5a3e26', 'leather', out);   // glove
     limb(along(k1), along(k2), 0.029, 0.037, '#9aa2ac', 'metal', out);             // vambrace
-    if (k2 < 1) limb(along(k2), sh, 0.041, 0.054, '#3e66a8', 'paint', out);                     // sleeve
+    if (k2 < 1) limb(along(k2), sh, 0.041, 0.054, '#3e66a8', 'cloth', out);                     // sleeve
   }
 
   // poses: [['shield', T], ['sword', T]]; the shield is drawn first in its own back-to-front part order
@@ -370,13 +428,25 @@ const Viewmodel = (() => {
       faces.sort((a, b) => b.depth - a.depth); layers.push(faces);
     }
     const f = H * 0.95, cx = W / 2, cy = H / 2;
-    g.lineJoin = 'round'; g.lineWidth = 0.6;
+    g.lineJoin = 'round'; g.lineWidth = 0.6; g.imageSmoothingEnabled = false;
     for (const faces of layers) for (const F of faces) {
-      const r = Math.min(255, F.col[0] * F.l * tint[0] + F.sp) | 0, gg = Math.min(255, F.col[1] * F.l * tint[1] + F.sp) | 0, b = Math.min(255, F.col[2] * F.l * tint[2] + F.sp) | 0;
+      const pat = F.uv && F.w ? patOf(g, F.mat) : null, boost = pat ? 1.14 : 1;
+      const r = Math.min(255, F.col[0] * F.l * tint[0] * boost + F.sp) | 0, gg = Math.min(255, F.col[1] * F.l * tint[1] * boost + F.sp) | 0, b = Math.min(255, F.col[2] * F.l * tint[2] * boost + F.sp) | 0;
       g.fillStyle = g.strokeStyle = `rgb(${r},${gg},${b})`;
       g.beginPath();
-      F.poly.forEach((v, i) => { const sx = cx + v[0] / v[2] * f, sy = cy - v[1] / v[2] * f; i ? g.lineTo(sx, sy) : g.moveTo(sx, sy); });
+      const S = F.poly.map(v => [cx + v[0] / v[2] * f, cy - v[1] / v[2] * f]);
+      S.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]));
       g.closePath(); g.fill(); g.stroke();
+      if (pat) {
+        // affine map from texture space to the screen, fixed by the first three corners (the PS1 wobble included)
+        const [u0, v0] = F.uv[0], du1 = F.uv[1][0] - u0, dv1 = F.uv[1][1] - v0, du2 = F.uv[2][0] - u0, dv2 = F.uv[2][1] - v0, det = du1 * dv2 - du2 * dv1;
+        if (Math.abs(det) > 1e-4) {
+          const dx1 = S[1][0] - S[0][0], dy1 = S[1][1] - S[0][1], dx2 = S[2][0] - S[0][0], dy2 = S[2][1] - S[0][1];
+          const A = (dx1 * dv2 - dx2 * dv1) / det, C = (dx2 * du1 - dx1 * du2) / det, B = (dy1 * dv2 - dy2 * dv1) / det, D = (dy2 * du1 - dy1 * du2) / det;
+          pat.setTransform(new DOMMatrix([A, B, C, D, S[0][0] - A * u0 - C * v0, S[0][1] - B * u0 - D * v0]));
+          g.globalCompositeOperation = 'multiply'; g.fillStyle = pat; g.fill(); g.globalCompositeOperation = 'source-over';
+        }
+      }
     }
   }
 
